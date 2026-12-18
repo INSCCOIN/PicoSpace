@@ -393,7 +393,13 @@ static void fmt_speed(char *b, int n, double ly_s) {
     if (ly_s <= 0) snprintf(b, n, "stopped");
     else if (c < 1) snprintf(b, n, "%.0f km/s", c * 299792.458);
     else if (c < 1000) snprintf(b, n, "%.1f c", c);
-    else snprintf(b, n, "%.2e c", c);
+    else {
+        static const char suf[] = "KMBT";
+        int i = 0;
+        c /= 1000;
+        while (c >= 1000 && i < 3) { c /= 1000; i++; }
+        snprintf(b, n, c < 10 ? "%.2f%c c" : c < 100 ? "%.1f%c c" : "%.0f%c c", c, suf[i]);
+    }
 }
 
 static void draw_hud(void) {
