@@ -8,6 +8,7 @@
 #include "app.h"
 #include "gfx.h"
 #include "platform.h"
+#include "prof.h"
 
 #define CACHE_R    2                     /* sectors each side of the camera */
 #define CACHE_MAX  2000
@@ -314,7 +315,7 @@ static void update(float dt) {
 }
 
 /* ---------------- drawing ---------------- */
-static int project(float x, float y, float z, float *sx, float *sy, float *depth) {
+static inline int project(float x, float y, float z, float *sx, float *sy, float *depth) {
     float cx = x * A.cam.rt[0] + y * A.cam.rt[1] + z * A.cam.rt[2];
     float cy = x * A.cam.up[0] + y * A.cam.up[1] + z * A.cam.up[2];
     float cz = x * A.cam.fw[0] + y * A.cam.fw[1] + z * A.cam.fw[2];
@@ -326,7 +327,7 @@ static int project(float x, float y, float z, float *sx, float *sy, float *depth
 }
 
 /* Accumulate the Milky Way into the haze buffer. Touches no framebuffer. */
-static void build_milky_way(void) {
+HOT static void build_milky_way(void) {
     haze_init(&mw_haze, haze_mem, HAZE_W, HAZE_W);
     const float k = (float)HAZE_W / SCR_W;
     float qx = (float)A.cam.px, qy = (float)A.cam.py, qz = (float)A.cam.pz;   /* float is plenty here */
@@ -360,9 +361,7 @@ static void build_milky_way(void) {
     haze_blur(&mw_haze, 2);
 }
 
-static void draw_milky_way(void) {
-    haze_blit(&mw_haze, 1.0f);                     /* also clears the screen, chasing the DMA */
-    plat_wait();                                   /* the whole framebuffer is ours now */
+HOT static void draw_milky_way(void) {               /* the grain, after the glow */
     for (int i = 0; i < ngrain; i++) {
         uint16_t c = grain[i].col;
         gfx_add(grain[i].x, grain[i].y, (c >> 8) & 0xF8, (c >> 3) & 0xFC, (c << 3) & 0xF8);
@@ -381,7 +380,7 @@ static inline float fast_log10(float x) {
 
 static float best_e;
 
-static void draw_list(const cstar_t *list, int n, float cx, float cy, float cz, int far) {
+HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float cz, int far) {
     for (int i = 0; i < n; i++) {
         const cstar_t *c = &list[i];
         if (far && abs(fsx + c->dx - csx) <= CACHE_R && abs(fsy + c->dy - csy) <= CACHE_R &&
@@ -517,13 +516,23 @@ static const char *const HELP[] = {
 };
 
 void space_frame(void) {
+    PROF_START();
     update(A.dt);
+    PROF_MARK(PF_MOVE);
     if (A.view != V_SPACE) return;
     cache_update();
     far_update(nfar < 0);
+    PROF_MARK(PF_GEN);
     build_milky_way();
+    PROF_MARK(PF_MWBUILD);
+    haze_blit(&mw_haze, 1.0f);                     /* also clears the screen, chasing the DMA */
+    PROF_MARK(PF_GLOW);
+    plat_wait();                                   /* the whole framebuffer is ours now */
+    PROF_MARK(PF_WAIT);
     draw_milky_way();
     draw_stars();
+    PROF_MARK(PF_STARS);
     draw_hud();
     if (A.help) hud_help(HELP);
+    PROF_MARK(PF_HUD);
 }

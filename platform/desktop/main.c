@@ -65,6 +65,7 @@ int plat_held(int key) { return held[key & 255]; }
 int plat_battery(void) { return -1; }
 uint32_t plat_us(void) { return headless ? vclock * 1000u : (uint32_t)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()); }
 void plat_wait(void) {}
+int plat_mhz(void) { return 0; }
 void plat_wait_rows(int y) { (void)y; }
 
 void plat_present(const uint16_t *f) {

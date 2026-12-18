@@ -16,6 +16,7 @@
 #include "hardware/structs/qmi.h"
 #include "../../src/platform.h"
 #include "../../src/app.h"
+#include "../../src/prof.h"
 
 /* ---------------- LCD ---------------- */
 #define LCD_SPI   spi1
@@ -88,6 +89,7 @@ static void kbd_service(void);
  * star generation, the Milky Way glow) overlaps the ~50 ms the panel needs. */
 void plat_wait(void) {
     if (!sending) return;
+    uint32_t t0 = time_us_32();
     while (dma_channel_is_busy(dma_ch)) kbd_service();
     while (spi_is_busy(LCD_SPI)) tight_loop_contents();
     while (spi_is_readable(LCD_SPI)) (void)spi_get_hw(LCD_SPI)->dr;
@@ -95,13 +97,17 @@ void plat_wait(void) {
     spi_set_format(LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
     cs_hi();
     sending = 0;
+    prof_acc[PF_WAIT] += time_us_32() - t0;
 }
 
 /* Rows the DMA has already read can be redrawn while it sends the rest. */
 void plat_wait_rows(int y) {
     if (!sending) return;
     uintptr_t need = (uintptr_t)(sending_fb + (y + 1) * SCR_W);
+    if (!dma_channel_is_busy(dma_ch) || (uintptr_t)dma_hw->ch[dma_ch].read_addr >= need) return;
+    uint32_t t0 = time_us_32();
     while (dma_channel_is_busy(dma_ch) && (uintptr_t)dma_hw->ch[dma_ch].read_addr < need) kbd_service();
+    prof_acc[PF_CHASE] += time_us_32() - t0;
 }
 
 void plat_present(const uint16_t *f) {
@@ -131,7 +137,7 @@ void plat_present(const uint16_t *f) {
 #define KBD_SDA   6
 #define KBD_SCL   7
 #define KBD_ADDR  0x1F
-#define KBD_HZ    10000
+#define KBD_HZ    20000            /* as CalcIDE; each poll blocks the CPU on the bus */
 #define REG_FIFO  0x09
 #define REG_BAT   0x0B
 
@@ -156,7 +162,14 @@ static int norm_key(int k) {
 }
 
 /* each transaction is split in two so nothing stalls waiting on the bus */
+static void kbd_service_(void);
 static void kbd_service(void) {
+    uint32_t t0 = time_us_32();
+    kbd_service_();
+    prof_acc[PF_KBD] += time_us_32() - t0;
+}
+
+static void kbd_service_(void) {
     uint32_t now = plat_ms();
     if (!pending_reg) {
         if ((int32_t)(now - next_poll) < 0) return;
@@ -196,6 +209,7 @@ int plat_held(int key) { return held[key & 255]; }
 int plat_battery(void) { return bat_pct; }
 uint32_t plat_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 uint32_t plat_us(void) { return time_us_32(); }
+int plat_mhz(void) { return (int)(clock_get_hz(clk_sys) / 1000000); }
 
 /* ---------------- CPU speed ----------------
  * 225 MHz: SPI then runs at clk_peri/6 = 37.5 MHz, the panel's rated speed in

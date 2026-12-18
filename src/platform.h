@@ -2,6 +2,13 @@
 #pragma once
 #include <stdint.h>
 
+/* Per-frame hot loops: on the PicoCalc they run from RAM, not flash. */
+#ifdef PICOSPACE_DEVICE
+#define HOT __attribute__((section(".time_critical.picospace"), noinline))
+#else
+#define HOT
+#endif
+
 #define SCR_W 320
 #define SCR_H 320
 
@@ -25,4 +32,5 @@ void     plat_present(const uint16_t *fb);  /* start sending a full 320x320 RGB5
 void     plat_wait(void);                /* block until the last frame has been sent;
                                             call before writing to the framebuffer */
 void     plat_wait_rows(int y);          /* block until rows 0..y have been sent */
-int      plat_battery(void);             /* percent, -1 unknown */
+int      plat_battery(void);
+int      plat_mhz(void);                 /* CPU clock */             /* percent, -1 unknown */

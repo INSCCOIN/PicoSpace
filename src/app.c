@@ -4,6 +4,9 @@
 #include "app.h"
 #include "gfx.h"
 #include "platform.h"
+#include "prof.h"
+
+uint32_t prof_acc[PF__N];
 
 app_t A;
 uint8_t arena[ARENA_BYTES] __attribute__((aligned(8)));
@@ -46,6 +49,7 @@ void app_frame(void) {
 
     uint32_t t0 = plat_us();
     int k;
+    uint32_t tk = plat_us();
     while ((k = plat_key()) >= 0) {
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }
         if (k == 'p') { A.perf = !A.perf; continue; }
@@ -57,23 +61,40 @@ void app_frame(void) {
         case V_MAP: map_key(k); break;
         }
     }
+    prof_acc[PF_KEYS] += plat_us() - tk;
     /* free flight and the map prepare their frame while the last one is still
      * being sent, and wait themselves; the other views draw straight away */
     if (A.view != V_SPACE && A.view != V_MAP) plat_wait();
+    uint32_t tv = plat_us();
     switch (A.view) {
     case V_SPACE: space_frame(); break;
     case V_SYSTEM: system_frame(); break;
     case V_BODY: body_frame(); break;
     case V_MAP: map_frame(); break;
     }
+    if (A.view != V_SPACE) prof_acc[PF_VIEW] += plat_us() - tv;
     if (A.perf) {
-        static float cpu_ms;
-        cpu_ms = cpu_ms * 0.9f + 0.1f * (plat_us() - t0) / 1000.0f;
+        /* averaged stage times; "wait" is idle time while the panel receives a frame */
+        static const char *const NAME[PF__N] = { "keys", "move", "stargen", "mw build", "glow", "glow wait",
+                                                 "wait", "stars", "hud", "view", "kbd i2c" };
+        static float ms[PF__N], frame_ms;
         plat_wait();
-        gfx_fill(SCR_W - 112, 16, 112, 26, C_BLACK);
-        gfx_textf(SCR_W - 109, 17, C_WARN, "frame %5.1f ms", 1000.0f / (A.fps > 0.1f ? A.fps : 0.1f));
-        gfx_textf(SCR_W - 109, 29, C_WARN, "work  %5.1f ms", cpu_ms);
+        frame_ms = frame_ms * 0.9f + 0.1f * (1000.0f / (A.fps > 0.1f ? A.fps : 0.1f));
+        for (int i = 0; i < PF__N; i++) {
+            float v = prof_acc[i] / 1000.0f;
+            if (i == PF_GLOW) v -= prof_acc[PF_CHASE] / 1000.0f;   /* glow time without its waiting */
+            ms[i] = ms[i] * 0.9f + 0.1f * v;
+        }
+        int h = 14 + 12 * (PF__N + 1);
+        gfx_fill(SCR_W - 118, 16, 118, h, C_BLACK);
+        gfx_textf(SCR_W - 115, 18, C_WARN, "frame   %6.1f ms", frame_ms);
+        for (int i = 0; i < PF__N; i++)
+            gfx_textf(SCR_W - 115, 30 + 12 * i, i == PF_WAIT || i == PF_CHASE || i == PF_KBD ? C_DIM : C_TEXT,
+                      "%-9s%5.1f", NAME[i], ms[i]);
+        gfx_textf(SCR_W - 115, 30 + 12 * PF__N, C_DIM, "%d MHz", (int)plat_mhz());
     }
+    (void)t0;
+    for (int i = 0; i < PF__N; i++) prof_acc[i] = 0;
     plat_present(fb);
 }
 

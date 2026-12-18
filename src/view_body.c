@@ -291,7 +291,7 @@ void body_key(int k) {
 }
 
 /* ---------------- drawing ---------------- */
-static void ring_pass(int front, int disc_only) {
+HOT static void ring_pass(int front, int disc_only) {
     float ct = cosf(tilt_v), st = sinf(tilt_v), cr = cosf(roll_v), sr = sinf(roll_v);
     for (float s = 1.28f; s < 2.0f; s += 0.75f / GR) {
         uint32_t h = (uint32_t)(s * 400) * 2654435761u ^ nseed;
@@ -314,7 +314,7 @@ static void ring_pass(int front, int disc_only) {
     }
 }
 
-static void draw_globe(void) {
+HOT static void draw_globe(void) {
     int i = 0;
     uint16_t ro = rot;
     for (int y = -GR; y <= GR; y++) {
