@@ -36,7 +36,11 @@ corrections (turning, panning the map, zooming a system) are easy.
 | Space | Stop |
 | TAB | Target the nearest stars (press again for the next one) |
 | ENTER | Fly to what is under the reticle (a star, cluster, nebula or another galaxy) or to the target (autopilot); enter a star's system when close |
-| X / BACKSPACE | Clear the target and cancel the autopilot |
+| X / BACKSPACE | Clear the target and cancel the autopilot (and stop following a planet) |
+| TAB (near a star) | Target the star, then each of its planets in turn |
+| - / = | Slow down / speed up time for the planets (paused, 1 hour/s, 1 day/s, 10 days/s, 100 days/s) |
+| ENTER (at a planet) | Open the planet's close-up; ESC returns to flight |
+| Following a planet | Arrows / right-drag circle it · W/S or the wheel: in / out |
 | ESC | Game menu (pauses): Resume, Settings, Journal, Galaxy map, Save and main menu, Save and quit |
 | B | Bookmark this place (you can edit the name) |
 | N | Name the targeted star or galaxy; with nothing targeted, the galaxy you are in |

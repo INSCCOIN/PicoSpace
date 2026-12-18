@@ -14,7 +14,7 @@
 #include "platform.h"
 #include "rng.h"
 
-settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0, 1, 100, 0, 0, 0, 1 };
+settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 0, 48, 0, 1, 100, 0, 0, 0, 1 };
 float focal = 160.0f / 0.70f;
 
 bookmark_t bms[MAX_BM];

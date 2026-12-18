@@ -6,7 +6,7 @@
 #include "deepsky.h"
 
 enum { V_SPACE, V_SYSTEM, V_BODY, V_MAP, V_JOURNAL };
-enum { T_STAR, T_DSO, T_GALAXY };
+enum { T_STAR, T_DSO, T_GALAXY, T_PLANET };
 
 /* One block of RAM shared by whichever view is active (the device has 520 KB). */
 #define ARENA_BYTES (64 * 1024 * 1024)       /* no memory cap on the PC */
@@ -32,6 +32,8 @@ typedef struct {
     star_t target;
     dso_t tdso;
     int tgal;
+    int tplan;                     /* T_PLANET: its index in the nearby system */
+    int body_ret;                  /* the close-up was opened from free flight */
 
     /* the system being visited */
     star_t star;
@@ -141,6 +143,7 @@ const char *warp_name(void);
 void body_enter(void);
 void body_key(int k);
 void body_frame(void);
+const uint16_t *planet_texture(const planet_t *p, int *w, int *h);   /* baked surface, for flight */
 
 void map_enter(void);
 void map_key(int k);

@@ -18,6 +18,10 @@ is built in). Put it in a folder of its own and run it.
 
 More screenshots of every view are in **[Demo.md](Demo.md)**.
 
+## Planets in free flight
+
+Fly up to any star and its planets appear around it on their orbits, with their names, moving in real time (`-` / `=` set the clock from paused to 100 days a second). TAB picks the star and each planet in turn, or click one. ENTER flies to the target: the autopilot stops just outside a star's outermost planet, or a few radii from a planet, then follows it as it orbits. While following, turning (arrows or right-drag) circles the planet, W/S or the wheel move in and out, and ENTER opens the full close-up; ESC from the close-up returns to flight. Planets are drawn as lit, turning globes with their own surfaces, atmospheres and rings. Coming within 0.003 ly of a star logs it as a discovery. "Enter system on arrival" is now off by default.
+
 ## Variety
 
 - Galaxies come in six shapes: spiral, barred spiral, elliptical, lenticular, irregular and ring. Your home galaxy is always a spiral.

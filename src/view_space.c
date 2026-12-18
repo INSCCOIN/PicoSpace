@@ -52,7 +52,7 @@ static double cox, coy, coz;             /* cache origin, ly */
 static uint8_t done[125];                /* which sectors of the cube are in the cache */
 static int8_t oid[5][5][5];              /* sector offset -> index in order[] */
 
-enum { U_NEAR, U_FAR, U_DSO, U_GAL };
+enum { U_NEAR, U_FAR, U_DSO, U_GAL, U_PLANET };
 static int under = -1;                   /* what is under the reticle (or the mouse pointer) */
 static float pick_x, pick_y;              /* where "under" is looked for, full-resolution pixels */
 static uint32_t mouse_t;                  /* when the pointer last moved */
@@ -321,7 +321,59 @@ static void gal_rel(int i, double *o) {           /* galaxy i relative to the ca
     o[2] = gal_z(i) - gal_z(cur_gal) - A.cam.pz;
 }
 
+/* ---------------- the star system you are flying through ----------------
+ * Near a star its planets are drawn in flight, on their orbits, and can be
+ * targeted, flown to and followed. Time runs at an adjustable rate (- / =). */
+#define LSYS_R  0.03                     /* ly: a star this close shows its planets */
+#define AU_LY   (1.0 / 63241.1)
+#define RE_LY   6.734e-10                /* an Earth radius, ly */
+#define RS_LY   (0.00465 * AU_LY)        /* a solar radius, ly */
+static int lsys_on;
+static star_t lstar;
+static system_t lsys;
+static uint64_t lkey;
+static double ft_days;                   /* flight time, for the planets' orbits and spin */
+static int trate = 1;
+static const float TRATE[] = { 0, 1.0f / 24, 1, 10, 100 };      /* days per second */
+static const char *const TRATE_N[] = { "paused", "1 hour/s", "1 day/s", "10 days/s", "100 days/s" };
+static int follow;                        /* holding station by the target planet */
+static double fdist;                      /* how far from it */
+static double tprev[3];
+static int tprev_ok;
+static int16_t plx[MAXP], ply[MAXP];      /* planets on screen, UI pixels, for their labels; -1 off */
+
+static void planet_world(int i, double *o) {
+    float p[3];
+    planet_pos(&lsys.p[i], ft_days, p);
+    o[0] = lstar.x + p[0] * AU_LY; o[1] = lstar.y + p[2] * AU_LY; o[2] = lstar.z + p[1] * AU_LY;
+}
+
+static void cache_star(int i, star_t *s);
+static void lsys_update(void) {
+    if (A.has_target && A.tkind == T_PLANET) return;                 /* keep the system of the planet you follow */
+    float cx = (float)(A.cam.px - cox), cy = (float)(A.cam.py - coy), cz = (float)(A.cam.pz - coz);
+    int best = -1;
+    float bd = (float)(LSYS_R * LSYS_R);
+    for (int i = 0; i < ncache; i++) {
+        float dx = cache[i].x - cx, dy = cache[i].y - cy, dz = cache[i].z - cz, d = dx * dx + dy * dy + dz * dz;
+        if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) { lsys_on = 0; lkey = 0; return; }
+    cstar_t *c = &cache[best];
+    uint64_t key = ((uint64_t)(uint32_t)(csx + c->dx) * 73856093u) ^ ((uint64_t)(uint32_t)(csy + c->dy) << 20) ^
+                   ((uint64_t)(uint32_t)(csz + c->dz) << 40) ^ c->idx ^ galaxy_seed;
+    if (key != lkey || !lsys_on) {
+        lkey = key;
+        cache_star(best, &lstar);
+        system_gen(&lstar, &lsys);
+    }
+    lsys_on = 1;
+    double dx = lstar.x - A.cam.px, dy = lstar.y - A.cam.py, dz = lstar.z - A.cam.pz;
+    if (dx * dx + dy * dy + dz * dz < 0.003 * 0.003) log_visit(&lstar, &lsys);   /* flown in: a discovery */
+}
+
 static void target_pos(double *t) {
+    if (A.tkind == T_PLANET) { planet_world(A.tplan, t); return; }
     if (A.tkind == T_STAR) { t[0] = A.target.x; t[1] = A.target.y; t[2] = A.target.z; }
     else if (A.tkind == T_DSO) { t[0] = A.tdso.x; t[1] = A.tdso.y; t[2] = A.tdso.z; }
     else {
@@ -338,7 +390,20 @@ static double target_dist(void) {
 }
 
 static double arrive_dist(void) {                 /* where the autopilot stops */
-    if (A.tkind == T_STAR) return 0.003;
+    if (A.tkind == T_PLANET) {
+        planet_t *p = &lsys.p[A.tplan];
+        return p->radius * RE_LY * (p->rings ? 9 : 5);
+    }
+    if (A.tkind == T_STAR) {               /* just outside its outermost planet, so the system is in view */
+        if (lsys_on && lstar.seed == A.target.seed && lsys.n) {
+            float amax = 0;
+            for (int i = 0; i < lsys.n; i++) if (lsys.p[i].a > amax) amax = lsys.p[i].a;
+            double d = amax * 1.6 * AU_LY, dmin = A.target.radius * RS_LY * 40;
+            if (d < dmin) d = dmin;
+            return d < 0.003 ? d : 0.003;
+        }
+        return 0.003;
+    }
     if (A.tkind == T_DSO) return A.tdso.radius * (A.tdso.type == DSO_EMIS ? 0.8 : 2.0);
     return GAL_ENTER * 0.98;
 }
@@ -347,12 +412,15 @@ static void lock_under(void) {
     if (under < 0) return;
     if (under_kind == U_DSO) { A.tdso = under_d; A.tkind = T_DSO; }
     else if (under_kind == U_GAL) { A.tgal = under; A.tkind = T_GALAXY; }
+    else if (under_kind == U_PLANET) { A.tplan = under; A.tkind = T_PLANET; tprev_ok = 0; }
     else { sel_star(under_kind == U_FAR, under, &A.target); A.tkind = T_STAR; }
     A.has_target = 1;
+    follow = 0;
 }
 
 static void target_name(char *b, int n) {
-    if (A.tkind == T_STAR) snprintf(b, n, "%s", A.target.name);
+    if (A.tkind == T_PLANET) snprintf(b, n, "%s", lsys.p[A.tplan].name);
+    else if (A.tkind == T_STAR) snprintf(b, n, "%s", A.target.name);
     else if (A.tkind == T_DSO) dso_name(&A.tdso, b, n);
     else snprintf(b, n, "%s galaxy", gal_name(A.tgal));
 }
@@ -449,11 +517,27 @@ void space_key(int k) {
     case K_ENTER:
         if (!A.has_target) lock_under();
         if (A.has_target) {
-            if (A.tkind == T_STAR && target_dist() < 0.05) { A.view = V_SYSTEM; system_enter(&A.target); }
-            else A.autopilot = 1;
+            if (A.tkind == T_PLANET && target_dist() < arrive_dist() * 4) {   /* close: the full close-up */
+                A.star = lstar; A.sys = lsys; A.sel = A.tplan + 1; A.body_ret = 1;
+                log_visit(&lstar, &lsys);
+                app_set_view(V_BODY);
+            } else if (A.tkind == T_STAR && target_dist() < 0.05 && !lsys_on) { A.view = V_SYSTEM; system_enter(&A.target); }
+            else if (A.tkind == T_STAR && target_dist() < 0.0035) { A.view = V_SYSTEM; system_enter(&A.target); }
+            else { A.autopilot = 1; follow = 0; tprev_ok = 0; }
         }
         break;
-    case K_TAB: {
+    case K_TAB:
+        if (lsys_on && lsys.n) {                       /* in a system: its star and planets in turn */
+            static int pn;
+            int cur = A.has_target && A.tkind == T_PLANET ? A.tplan + 1 : A.has_target && A.tkind == T_STAR && A.target.seed == lstar.seed ? 0 : -1;
+            pn = (cur + 1) % (lsys.n + 1);
+            if (pn == 0) { A.target = lstar; A.tkind = T_STAR; }
+            else { A.tplan = pn - 1; A.tkind = T_PLANET; tprev_ok = 0; }
+            A.has_target = 1; A.autopilot = 0; follow = 0;
+            break;
+        }
+        /* fall through */
+    {
         /* cycle through the nearest stars */
         static int nth;
         int best[8], nb = 0;
@@ -475,7 +559,9 @@ void space_key(int k) {
         }
         break;
     }
-    case K_BS: case 'x': A.has_target = 0; A.autopilot = 0; break;
+    case K_BS: case 'x': A.has_target = 0; A.autopilot = 0; follow = 0; break;
+    case '-': if (trate > 0) trate--; toast("Time: %s", TRATE_N[trate]); break;
+    case '=': if (trate < 4) trate++; toast("Time: %s", TRATE_N[trate]); break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
     case 'w': speed_mul(2); break;                /* holding it keeps accelerating */
     case 's': speed_mul(0.5); break;
@@ -535,7 +621,8 @@ static void update(float dt) {
         if (!(b & 2) && mouse_t && plat_ms() - mouse_t < 4000) { pick_x = (float)mx; pick_y = (float)my; }
         else { pick_x = scr_w * 0.5f; pick_y = scr_h * 0.5f; }
         int w = plat_wheel();
-        if (w) speed_mul(pow(2.0, w));
+        if (w && follow) fdist *= pow(0.8, w);                /* following a planet: the wheel zooms */
+        else if (w) speed_mul(pow(2.0, w));
     }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
@@ -555,6 +642,27 @@ static void update(float dt) {
         manual = 1;
     }
     if (manual) A.autopilot = 0;
+
+    ft_days += dt * TRATE[trate];
+    if (A.has_target && A.tkind == T_PLANET) {
+        double now[3];
+        planet_world(A.tplan, now);
+        if (tprev_ok && (A.autopilot || follow)) {        /* keep pace with the planet as it moves */
+            A.cam.px += now[0] - tprev[0]; A.cam.py += now[1] - tprev[1]; A.cam.pz += now[2] - tprev[2];
+        }
+        tprev[0] = now[0]; tprev[1] = now[1]; tprev[2] = now[2]; tprev_ok = 1;
+        if (follow) {                                      /* turning orbits it; W/S move in and out */
+            double rmin = lsys.p[A.tplan].radius * RE_LY * 1.15;
+            if (plat_held('w')) fdist *= pow(0.3, dt);
+            if (plat_held('s')) fdist *= pow(3.3, dt);
+            if (fdist < rmin) fdist = rmin;
+            A.cam.speed = 0;
+            orthonormalize(&A.cam);
+            A.cam.px = now[0] - A.cam.fw[0] * fdist; A.cam.py = now[1] - A.cam.fw[1] * fdist; A.cam.pz = now[2] - A.cam.fw[2] * fdist;
+            galaxy_check();
+            return;
+        }
+    } else follow = 0;
 
     if (A.autopilot && A.has_target) {
         double t[3];
@@ -577,6 +685,7 @@ static void update(float dt) {
         if (target_dist() < stop) {
             A.autopilot = 0;
             A.cam.speed = 0;
+            if (A.tkind == T_PLANET) { follow = 1; fdist = target_dist(); }
             if (A.tkind == T_STAR && S.autoenter) {
                 A.view = V_SYSTEM;
                 system_enter(&A.target);
@@ -1028,6 +1137,158 @@ static int eta(char *b, int n) {
     return 1;
 }
 
+/* ---------------- planets in flight ---------------- */
+/* a lit, textured, turning globe at (sx, sy), radius rp pixels */
+static void draw_globe_at(const planet_t *p, float sx, float sy, float rp, const float *L) {
+    int tw, th;
+    const uint16_t *tx = planet_texture(p, &tw, &th);
+    if (!tx) return;
+    const float *R = A.cam.rt, *U = A.cam.up, *F = A.cam.fw;
+    float tl = p->tilt * 0.0174533f, ct = cosf(tl), st = sinf(tl);
+    float ax[3] = { 1, 0, 0 }, ay[3] = { 0, ct, st }, az[3] = { 0, -st, ct };   /* the planet's axes */
+    double turns = ft_days * 24.0 / (p->day > 0.1f ? p->day : 0.1f);
+    float spin = (float)(turns - floor(turns)) * 6.2831853f;
+    uint8_t ar = 0, ag = 0, ab = 0;
+    switch (p->atm) {
+    case ATM_N2: case ATM_N2O2: ar = 90; ag = 150; ab = 255; break;
+    case ATM_CO2: ar = 230; ag = 190; ab = 120; break;
+    case ATM_N2CH4: ar = 200; ag = 160; ab = 90; break;
+    case ATM_H2HE: ar = 150; ag = 180; ab = 220; break;
+    case ATM_STEAM: ar = 255; ag = 140; ab = 80; break;
+    default: break;
+    }
+    float glow = p->type == PT_LAVA ? 0.16f : p->type == PT_HOTJUP ? 0.12f : p->type == PT_VOLCANIC ? 0.05f : 0.02f;
+    int x0 = (int)(sx - rp) - 1, x1 = (int)(sx + rp) + 1, y0 = (int)(sy - rp) - 1, y1 = (int)(sy + rp) + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > scr_w - 1) x1 = scr_w - 1;
+    if (y1 > scr_h - 1) y1 = scr_h - 1;
+    float inv = 1.0f / rp;
+    for (int y = y0; y <= y1; y++) {
+        float ny = -((y + 0.5f) - sy) * inv;
+        uint16_t *row = fb + (size_t)y * scr_w;
+        for (int x = x0; x <= x1; x++) {
+            float nx = ((x + 0.5f) - sx) * inv, q = 1 - nx * nx - ny * ny;
+            if (q <= 0) continue;
+            float nz = sqrtf(q);
+            float n0 = R[0] * nx + U[0] * ny - F[0] * nz, n1 = R[1] * nx + U[1] * ny - F[1] * nz, n2 = R[2] * nx + U[2] * ny - F[2] * nz;
+            float d = n0 * L[0] + n1 * L[1] + n2 * L[2];
+            float lit = (d > 0 ? d : 0) + glow;
+            float px = n0 * ax[0] + n1 * ax[1] + n2 * ax[2], py = n0 * ay[0] + n1 * ay[1] + n2 * ay[2], pz = n0 * az[0] + n1 * az[1] + n2 * az[2];
+            float lat = asinf(py > 1 ? 1 : py < -1 ? -1 : py), lon = atan2f(pz, px) + spin;
+            float uf = lon * 0.15915494f;
+            uf -= floorf(uf);
+            int u = (int)(uf * tw), v = (int)((lat * 0.31830989f + 0.5f) * th);
+            if (u >= tw) u = tw - 1;
+            if (v < 0) v = 0;
+            if (v >= th) v = th - 1;
+            uint16_t c = tx[v * tw + u];
+            float r = ((c >> 8) & 0xF8) * lit, g = ((c >> 3) & 0xFC) * lit, b = ((c << 3) & 0xF8) * lit;
+            if (ar) {                                      /* a thin atmosphere at the lit limb */
+                float rim = (1 - nz) * (1 - nz) * (1 - nz) * (d + 0.35f > 0 ? (d + 0.35f > 1 ? 1 : d + 0.35f) : 0);
+                r += ar * rim; g += ag * rim; b += ab * rim;
+            }
+            row[x] = rgb565(r > 255 ? 255 : (int)r, g > 255 ? 255 : (int)g, b > 255 ? 255 : (int)b);
+        }
+    }
+}
+
+/* rings: a flat band of specks in the planet's equator, the near half over the globe */
+static void draw_rings_at(const planet_t *p, const float *rel, float rp_ly, float rp, int front) {
+    float tl = p->tilt * 0.0174533f, ct = cosf(tl), st = sinf(tl);
+    float ax[3] = { 1, 0, 0 }, az[3] = { 0, -st, ct };
+    rng_t q = { p->seed ^ 0x416E67ull };
+    float nf = 1400 + rp * rp * 1.2f;                   /* denser as it grows on screen */
+    if (nf > 120000) nf = 120000;
+    int n = (int)nf;
+    float br = 0.55f * sqrtf(1400.0f / nf) * 2.5f;
+    if (br > 0.55f) br = 0.55f;
+    if (br < 0.12f) br = 0.12f;
+    for (int i = 0; i < n; i++) {
+        float u = rng_f(&q);
+        if (u > 0.55f && u < 0.6f) continue;               /* a gap in the rings */
+        float r = rp_ly * (1.4f + 0.9f * u), a = rng_f(&q) * 6.2831853f, ca = cosf(a) * r, sa = sinf(a) * r;
+        float x = rel[0] + ax[0] * ca + az[0] * sa, y = rel[1] + ax[1] * ca + az[1] * sa, z = rel[2] + ax[2] * ca + az[2] * sa;
+        float behind = (x * x + y * y + z * z) > (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]);
+        if (behind == front) continue;
+        float sx, sy, dep;
+        if (!project(x, y, z, &sx, &sy, &dep)) continue;
+        int k = (int)(rng_f(&q) * 60);
+        gfx_add((int)sx, (int)sy, (int)((150 + k) * br), (int)((140 + k) * br), (int)((120 + k) * br));
+    }
+}
+
+static void draw_local(void) {
+    for (int i = 0; i < MAXP; i++) plx[i] = -1;
+    if (!lsys_on) return;
+    float srel[3] = { (float)(lstar.x - A.cam.px), (float)(lstar.y - A.cam.py), (float)(lstar.z - A.cam.pz) };
+    float sd = sqrtf(srel[0] * srel[0] + srel[1] * srel[1] + srel[2] * srel[2]);
+    float fade = 1 - sstep((float)LSYS_R * 0.5f, (float)LSYS_R, sd);      /* the system fades in as you arrive */
+    float sx, sy, dep;
+    /* the star's disc, once it is more than a point */
+    if (lstar.kind != SK_BH && project(srel[0], srel[1], srel[2], &sx, &sy, &dep)) {
+        float rr = FOCAL * lstar.radius * (float)RS_LY / dep;
+        if (rr > 1.2f) {
+            gfx_glow(sx, sy, rr * 3, lstar.r / 3, lstar.g / 3, lstar.b / 3);
+            int r0 = (int)rr + 1;
+            for (int y = -r0; y <= r0; y++) for (int x = -r0; x <= r0; x++)
+                if (x * x + y * y <= rr * rr) gfx_pset((int)sx + x, (int)sy + y, rgb565((lstar.r + 255) / 2, (lstar.g + 255) / 2, (lstar.b + 255) / 2));
+        }
+    }
+    /* orbits: dotted ellipses */
+    for (int i = 0; i < lsys.n; i++) {
+        planet_t *p = &lsys.p[i];
+        int tgt = A.has_target && A.tkind == T_PLANET && A.tplan == i;
+        int br = (int)((tgt ? 120 : 55) * fade);
+        if (br < 3) continue;
+        float o[3];
+        for (int k = 0; k < 160; k++) {
+            orbit_point(p, k * (6.2831853f / 160), o);
+            float x = srel[0] + o[0] * (float)AU_LY, y = srel[1] + o[2] * (float)AU_LY, z = srel[2] + o[1] * (float)AU_LY;
+            if (project(x, y, z, &sx, &sy, &dep)) gfx_add((int)sx, (int)sy, br / 2, br * 3 / 4, br);
+        }
+    }
+    /* planets, far to near */
+    int ord[MAXP], n = lsys.n;
+    float dd[MAXP], rel[MAXP][3];
+    for (int i = 0; i < n; i++) {
+        double w[3];
+        planet_world(i, w);
+        rel[i][0] = (float)(w[0] - A.cam.px); rel[i][1] = (float)(w[1] - A.cam.py); rel[i][2] = (float)(w[2] - A.cam.pz);
+        dd[i] = rel[i][0] * rel[i][0] + rel[i][1] * rel[i][1] + rel[i][2] * rel[i][2];
+        int j = i;
+        while (j > 0 && dd[ord[j - 1]] < dd[i]) { ord[j] = ord[j - 1]; j--; }
+        ord[j] = i;
+    }
+    for (int k = 0; k < n; k++) {
+        int i = ord[k];
+        planet_t *p = &lsys.p[i];
+        float *r = rel[i];
+        if (!project(r[0], r[1], r[2], &sx, &sy, &dep)) continue;
+        float rp_ly = p->radius * (float)RE_LY, rp = FOCAL * rp_ly / dep;
+        if (sx < -rp - 50 || sx > scr_w + rp + 50 || sy < -rp - 50 || sy > scr_h + rp + 50) continue;
+        uint8_t cr, cg, cb;
+        planet_color(p, &cr, &cg, &cb);
+        if (rp < 1.5f) {                                  /* a point you can find */
+            gfx_glow(sx, sy, 1.6f, (int)(cr * 0.6f * fade), (int)(cg * 0.6f * fade), (int)(cb * 0.6f * fade));
+            gfx_add((int)sx, (int)sy, (int)(cr * fade), (int)(cg * fade), (int)(cb * fade));
+        } else {
+            float L[3] = { srel[0] - r[0], srel[1] - r[1], srel[2] - r[2] };
+            float ll = sqrtf(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]) + 1e-20f;
+            L[0] /= ll; L[1] /= ll; L[2] /= ll;
+            if (p->rings && rp > 3) draw_rings_at(p, r, rp_ly, rp, 0);
+            draw_globe_at(p, sx, sy, rp, L);
+            if (p->rings && rp > 3) draw_rings_at(p, r, rp_ly, rp, 1);
+        }
+        if (sx >= 0 && sx < scr_w && sy >= 0 && sy < scr_h && fade > 0.3f) {
+            plx[i] = (int16_t)(sx / ui_s); ply[i] = (int16_t)(sy / ui_s);
+            float ex = sx - pick_x, ey = sy - pick_y, e = ex * ex + ey * ey;
+            if (rp > 6 && e < rp * rp) e = 0;                /* anywhere on its disc */
+            if (e < best_e) { best_e = e; under = i; under_kind = U_PLANET; }
+        }
+    }
+}
+
 static void draw_hud(void) {
     char buf[40], nm[32];
     static star_t us;
@@ -1071,6 +1332,9 @@ static void draw_hud(void) {
                 us_i = under; us_kind = under_kind; us_gen = cache_gen;
             }
             vis = project((float)(us.x - A.cam.px), (float)(us.y - A.cam.py), (float)(us.z - A.cam.pz), &sx, &sy, &d);
+        } else if (under_kind == U_PLANET) {
+            vis = plx[under] >= 0;
+            sx = (float)plx[under] * ui_s; sy = (float)ply[under] * ui_s;
         } else if (under_kind == U_DSO) {
             vis = project(under_d.x - (float)A.cam.px, under_d.y - (float)A.cam.py, under_d.z - (float)A.cam.pz, &sx, &sy, &d);
         } else {
@@ -1081,6 +1345,16 @@ static void draw_hud(void) {
         if (vis) draw_bracket(sx, sy, C_DIM);
     }
 
+    if (lsys_on) {                                     /* the planets' names, and the clock */
+        for (int i = 0; i < lsys.n; i++) {
+            if (plx[i] < 0 || ply[i] < 18 || ply[i] > SCR_H - 54) continue;
+            int tgt = A.has_target && A.tkind == T_PLANET && A.tplan == i;
+            if (tgt || (under_kind == U_PLANET && under == i)) continue;    /* those have their own label */
+            gfx_text(plx[i] + 5, ply[i] - FONT_H / 2, lsys.p[i].name + (strlen(lsys.p[i].name) > 14 ? strlen(lsys.p[i].name) - 14 : 0),
+                     rgb565(110, 130, 160));
+        }
+        gfx_textf(3, 16, C_DIM, "%s system, %d planets   time %s  (- / =)", lstar.name, lsys.n, TRATE_N[trate]);
+    }
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
     if (A.has_target) {
         double t[3];
@@ -1092,7 +1366,12 @@ static void draw_hud(void) {
         target_name(nm, sizeof nm);
         gfx_textf(3, SCR_H - 38, C_ACCENT, "%s", nm);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_TEXT, "%s", buf);
-        if (A.tkind == T_STAR) {
+        if (A.tkind == T_PLANET) {
+            planet_t *p = &lsys.p[A.tplan];
+            gfx_textf(3, SCR_H - 26, C_DIM, "%s, %.2g Earth masses, %.0f K", planet_type_name(p), p->mass, p->tsurf);
+            static const char *const FT = "FOLLOWING  ENTER close-up  X off";
+            if (follow) gfx_text(SCR_W - 3 - FONT_W * (int)strlen(FT), SCR_H - 26, FT, C_GOOD);
+        } else if (A.tkind == T_STAR) {
             star_t *s = &A.target;
             gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_TEXT, "%s%s", s->spec, s->binary ? " +comp." : "");
             if (s->var) gfx_textf(3, SCR_H - 26, C_DIM, "%s", var_name(s->var));
@@ -1100,11 +1379,18 @@ static void draw_hud(void) {
         } else if (A.tkind == T_DSO) {
             fmt_dist_ly(nm, sizeof nm, A.tdso.radius * 2);
             gfx_textf(3, SCR_H - 26, C_DIM, "%s, %s across", dso_type_name(A.tdso.type), nm);
-        } else gfx_text(3, SCR_H - 26, "Spiral galaxy, ~100 kly across", C_DIM);
+        } else gfx_textf(3, SCR_H - 26, C_DIM, "%s galaxy, ~100 kly across", morph_name(A.tgal == cur_gal ? cur_morph : gal_morph(A.tgal)));
         if (A.autopilot) gfx_text(SCR_W - 3 - FONT_W * 9, SCR_H - 26, "AUTOPILOT", C_WARN);
     } else if (under >= 0) {
         double dist;
-        if (ustar) {
+        if (under_kind == U_PLANET) {
+            double w[3];
+            planet_world(under, w);
+            double dx = w[0] - A.cam.px, dy = w[1] - A.cam.py, dz = w[2] - A.cam.pz;
+            dist = sqrt(dx * dx + dy * dy + dz * dz);
+            gfx_textf(3, SCR_H - 38, C_TEXT, "%s", lsys.p[under].name);
+            gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_DIM, "%s", planet_type_name(&lsys.p[under]));
+        } else if (ustar) {
             double dx = us.x - A.cam.px, dy = us.y - A.cam.py, dz = us.z - A.cam.pz;
             dist = sqrt(dx * dx + dy * dy + dz * dz);
             gfx_textf(3, SCR_H - 38, C_TEXT, "%s", us.name);
@@ -1122,7 +1408,7 @@ static void draw_hud(void) {
         }
         fmt_dist_ly(buf, sizeof buf, dist);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_DIM, "%s", buf);
-        gfx_text(3, SCR_H - 26, ustar ? "ENTER: fly to star   TAB: nearest" : "ENTER: fly there", C_DIM);
+        gfx_text(3, SCR_H - 26, under_kind == U_PLANET ? "ENTER: fly to planet   TAB: next" : ustar ? "ENTER: fly to star   TAB: nearest" : "ENTER: fly there", C_DIM);
     } else {
         gfx_text(3, SCR_H - 38, "Nothing in sight", C_DIM);
         gfx_text(3, SCR_H - 26, "TAB: target nearest star", C_DIM);
@@ -1141,8 +1427,12 @@ static const char *const HELP[] = {
     "A / D     strafe left / right",
     "+ / _     x10 / /10 (shift)",
     "Space     stop",
-    "TAB       target nearest stars",
-    "ENTER     fly to target / enter system",
+    "TAB       nearest stars; in a system,",
+    "          its star and planets",
+    "- / =     slower / faster time",
+    "ENTER     fly to target; at a planet:",
+    "          close-up (it is followed:",
+    "          turn to orbit, W/S in/out)",
     "X / Bksp  clear target",
     "ESC       game menu",
     "B         bookmark   N  name star",
@@ -1157,6 +1447,7 @@ void space_frame(void) {
     PROF_MARK(PF_MOVE);
     if (A.view != V_SPACE) return;
     cache_update();
+    lsys_update();
     far_update(nfar < 0);
     dso_update();
     PROF_MARK(PF_GEN);
@@ -1172,6 +1463,7 @@ void space_frame(void) {
     draw_milky_way();
     draw_stars();
     draw_deep_sky();
+    draw_local();
     PROF_MARK(PF_STARS);
     gfx_uimode();                                  /* the HUD in UI space */
     draw_hud();

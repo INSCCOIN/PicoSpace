@@ -398,7 +398,9 @@ void hud_help(const char *const *lines) {
 }
 
 void fmt_dist_ly(char *buf, int len, double ly) {
-    if (ly < 0.002) snprintf(buf, len, "%.1f AU", ly * 63241.1);
+    if (ly < 1.0e-8) snprintf(buf, len, "%.0f km", ly * 9.4607e12);
+    else if (ly < 1.58e-7) snprintf(buf, len, "%.4f AU", ly * 63241.1);
+    else if (ly < 0.002) snprintf(buf, len, "%.1f AU", ly * 63241.1);
     else if (ly < 10) snprintf(buf, len, "%.3f ly", ly);
     else if (ly < 10000) snprintf(buf, len, "%.1f ly", ly);
     else if (ly < 1e6) snprintf(buf, len, "%.1f kly", ly / 1000.0);

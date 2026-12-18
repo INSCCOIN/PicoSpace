@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "app.h"
 #include "gfx.h"
 #include "platform.h"
@@ -315,6 +316,29 @@ static void setup(void) {
     build_table(0);
 }
 
+/* A planet's baked surface for free flight (its own buffer, so the flight
+ * view's arena is untouched). The last one is kept. */
+const uint16_t *planet_texture(const planet_t *p, int *w, int *h) {
+    static uint16_t *buf;
+    static uint64_t key;
+    *w = TW; *h = TH;
+    if (!buf) { buf = malloc(TW * TH * sizeof(uint16_t)); key = 0; if (!buf) return NULL; }
+    if (key == p->seed + 1) return buf;
+    key = p->seed + 1;
+    uint16_t *keep = tex;
+    nseed = (uint32_t)p->seed;
+    rng_t r = { p->seed ^ 0xC0FFEEull };
+    for (int i = 0; i < NCRATER; i++) {
+        float x = rng_normal(&r), y = rng_normal(&r), z = rng_normal(&r), l = sqrtf(x * x + y * y + z * z) + 1e-6f;
+        crater[i][0] = x / l; crater[i][1] = y / l; crater[i][2] = z / l;
+        crater[i][3] = rng_log(&r, 0.03f, 0.25f);
+    }
+    tex = buf;
+    bake(p);
+    tex = keep;
+    return buf;
+}
+
 void body_enter(void) {
     body_layout();
     rot = 0;
@@ -332,7 +356,10 @@ void body_key(int k) {
     switch (k) {
     case K_UP:   A.sel = (A.sel + n - 1) % n; body_enter(); break;
     case K_DOWN: A.sel = (A.sel + 1) % n; body_enter(); break;
-    case K_ESC:  A.view = V_SYSTEM; break;
+    case K_ESC:
+        if (A.body_ret) { A.body_ret = 0; app_set_view(V_SPACE); }   /* back to free flight, where it came from */
+        else A.view = V_SYSTEM;
+        break;
     case 'g':    app_set_view(V_MAP); break;
     default: break;
     }
