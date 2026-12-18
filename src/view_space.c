@@ -285,6 +285,20 @@ static void pitch(float a) { rot2(A.cam.fw, A.cam.up, a); }
 static void roll(float a)  { rot2(A.cam.rt, A.cam.up, a); }
 
 /* ---------------- targets ---------------- */
+/* Per-frame galaxy maths in float: the RP2350's FPU has no doubles, and
+ * thousands of software-double ops a frame cost milliseconds. */
+static float gbase[3];                             /* camera, in the supercluster frame, in GAL_UNITs */
+static void gbase_update(void) {
+    gbase[0] = (float)((gal_x(cur_gal) + A.cam.px) / GAL_UNIT);
+    gbase[1] = (float)((gal_y(cur_gal) + A.cam.py) / GAL_UNIT);
+    gbase[2] = (float)((gal_z(cur_gal) + A.cam.pz) / GAL_UNIT);
+}
+static inline void gal_relf(int i, float *o) {     /* galaxy i relative to the camera, ly */
+    o[0] = (gals[i].x - gbase[0]) * (float)GAL_UNIT;
+    o[1] = (gals[i].y - gbase[1]) * (float)GAL_UNIT;
+    o[2] = (gals[i].z - gbase[2]) * (float)GAL_UNIT;
+}
+
 static void gal_rel(int i, double *o) {           /* galaxy i relative to the camera */
     o[0] = gal_x(i) - gal_x(cur_gal) - A.cam.px;
     o[1] = gal_y(i) - gal_y(cur_gal) - A.cam.py;
@@ -363,11 +377,14 @@ static void sc_check(void) {
 
 static void galaxy_check(void) {
     sc_check();
+    gbase_update();
     for (int i = 0; i < ngal; i++) {
         if (i == cur_gal) continue;
+        float f[3];
+        gal_relf(i, f);
+        if (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] > (float)(GAL_ENTER * GAL_ENTER)) continue;
         double r[3];
         gal_rel(i, r);
-        if (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] > GAL_ENTER * GAL_ENTER) continue;
         A.cam.px = -r[0]; A.cam.py = -r[1]; A.cam.pz = -r[2];
         int was_target = A.has_target && A.tkind == T_GALAXY && A.tgal == i;
         galaxy_enter(i);
@@ -591,6 +608,7 @@ static void haze_blob(float sx, float sy, float rad, float v, int r, int g, int 
 /* Nebulae and the other galaxies as glows in the haze */
 static void build_nebulae(void) {
     float fo = FOCAL;
+    gbase_update();                                  /* the galaxy may have changed in galaxy_check */
     if (S.dso) for (int i = 0; i < ndsl; i++) {
         const dso_t *d = &dsl[i];
         if (d->type != DSO_EMIS && d->type != DSO_PN) continue;
@@ -612,33 +630,46 @@ static void build_nebulae(void) {
                       tint ? (d->b + 220) / 2 : d->b);
         }
     }
-    {   /* other superclusters: faint glowing clouds */
-        double c0[3], c[3];
-        sc_center(sc_x, sc_y, sc_z, c0);
-        double px = c0[0] + gal_x(cur_gal) + A.cam.px, py = c0[1] + gal_y(cur_gal) + A.cam.py,
-               pz = c0[2] + gal_z(cur_gal) + A.cam.pz;
-        for (int x = sc_x - 2; x <= sc_x + 2; x++)
-            for (int y = sc_y - 2; y <= sc_y + 2; y++)
-                for (int z = sc_z - 2; z <= sc_z + 2; z++) {
-                    if (x == sc_x && y == sc_y && z == sc_z) continue;
-                    sc_center(x, y, z, c);
-                    float sx, sy, dep;
-                    if (!project((float)(c[0] - px), (float)(c[1] - py), (float)(c[2] - pz), &sx, &sy, &dep)) continue;
-                    float rad = fo * 7.0e6f / dep;
-                    if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
-                    uint32_t h = sc_seed_of(x, y, z);
-                    float t = (h & 255) / 255.0f;
-                    haze_blob(sx, sy, rad, 0.22f, (int)(150 + 60 * t), (int)(130 + 30 * t), (int)(220 - 80 * t));
-                    haze_blob(sx, sy, rad * 0.3f, 0.25f, 230, 210, 200);
-                }
+    {   /* other superclusters: faint glowing clouds; their places are worked out once per supercluster */
+        static int16_t nc[124][3];                   /* offsets from ours, in 10,000 ly */
+        static uint8_t nhue[124];
+        static uint32_t nkey = 0;
+        if (nkey != sc_seed + 1) {
+            nkey = sc_seed + 1;
+            double c0[3], c[3];
+            sc_center(sc_x, sc_y, sc_z, c0);
+            int n = 0;
+            for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++) {
+                if (!x && !y && !z) continue;
+                sc_center(sc_x + x, sc_y + y, sc_z + z, c);
+                for (int k = 0; k < 3; k++) nc[n][k] = (int16_t)((c[k] - c0[k]) / 1e4);
+                nhue[n++] = (uint8_t)sc_seed_of(sc_x + x, sc_y + y, sc_z + z);
+            }
+        }
+        const float k = 1e4f / (float)GAL_UNIT;
+        for (int i = 0; i < 124; i++) {
+            float sx, sy, dep;
+            if (!project((nc[i][0] * k - gbase[0]) * (float)GAL_UNIT, (nc[i][1] * k - gbase[1]) * (float)GAL_UNIT,
+                         (nc[i][2] * k - gbase[2]) * (float)GAL_UNIT, &sx, &sy, &dep)) continue;
+            float rad = fo * 7.0e6f / dep;
+            if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
+            float t = nhue[i] / 255.0f;
+            haze_blob(sx, sy, rad, 0.22f, (int)(150 + 60 * t), (int)(130 + 30 * t), (int)(220 - 80 * t));
+            haze_blob(sx, sy, rad * 0.3f, 0.25f, 230, 210, 200);
+        }
     }
     /* galaxies: a core and a tilted disc of blobs; ours too once we are far outside it */
     double cd = sqrt(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz);
     for (int i = 0; i < ngal; i++) {
         if (i == cur_gal && cd < 150000) continue;
-        double rp[3];
-        gal_rel(i, rp);
-        float x = (float)rp[0], y = (float)rp[1], z = (float)rp[2];
+        float rp[3];
+        gal_relf(i, rp);
+        float x = rp[0], y = rp[1], z = rp[2];
+        {   /* cheap rejection before any per-galaxy setup */
+            float sx0, sy0, d0;
+            if (!project(x, y, z, &sx0, &sy0, &d0)) continue;
+            if (sx0 < -400 || sx0 > SCR_W + 400 || sy0 < -400 || sy0 > SCR_H + 400) continue;
+        }
         uint8_t gr, gg, gb;
         gal_color(i, &gr, &gg, &gb);
         float n[3] = { 0, 1, 0 }, u[3], v[3];       /* every disc lies in the X-Z plane */
@@ -775,10 +806,10 @@ static void draw_deep_sky(void) {
     }
     for (int i = 0; i < ngal; i++) {                   /* galaxies can be picked too */
         if (i == cur_gal) continue;
-        double rp[3];
-        gal_rel(i, rp);
+        float rp[3];
+        gal_relf(i, rp);
         float sx, sy, dep;
-        if (!project((float)rp[0], (float)rp[1], (float)rp[2], &sx, &sy, &dep)) continue;
+        if (!project(rp[0], rp[1], rp[2], &sx, &sy, &dep)) continue;
         float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
         if (e < best_e) { best_e = e; under = i; under_kind = U_GAL; }
     }

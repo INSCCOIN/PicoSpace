@@ -34,12 +34,11 @@ static double hsd;                         /* its distance from you */
 #define NSCL 12
 static int16_t scl[NSCL][5];               /* supercluster labels near the cursor: x y z u v */
 static int nscl;
+static double sbase[3];                    /* the cursor in the universe frame, set each frame */
 static float scu(int x, int y, int z, float *u, float *v) {   /* a supercluster on screen; returns its radius */
-    double c0[3], c[3];
-    sc_center(sc_x, sc_y, sc_z, c0);
+    double c[3];
     sc_center(x, y, z, c);
-    mproj((float)(c[0] - c0[0] - gal_x(cur_gal) - A.mx), (float)(c[1] - c0[1] - gal_y(cur_gal)),
-          (float)(c[2] - c0[2] - gal_z(cur_gal) - A.mz), u, v);
+    mproj((float)(c[0] - sbase[0]), (float)(c[1] - sbase[1]), (float)(c[2] - sbase[2]), u, v);
     *u = 160 + *u * A.mzoom; *v = 160 + *v * A.mzoom;
     return 9.0e6f * A.mzoom;
 }
@@ -173,10 +172,11 @@ void map_frame(void) {
     float gpr = 50000.0f * A.mzoom;                  /* a disc's radius in pixels */
     hover = -1;
     float hd = 1e9f;
+    float b0 = (float)((gal_x(cur_gal) + A.mx) / GAL_UNIT), b1 = (float)(gal_y(cur_gal) / GAL_UNIT),
+          b2 = (float)((gal_z(cur_gal) + A.mz) / GAL_UNIT), gu = (float)GAL_UNIT;   /* float: no software doubles */
     for (int i = 0; i < ngal; i++) {
         float u, v;
-        mproj((float)(gal_x(i) - gal_x(cur_gal) - A.mx), (float)(gal_y(i) - gal_y(cur_gal)),
-              (float)(gal_z(i) - gal_z(cur_gal) - A.mz), &u, &v);
+        mproj((gals[i].x - b0) * gu, (gals[i].y - b1) * gu, (gals[i].z - b2) * gu, &u, &v);
         float fx = 160 + u * A.mzoom, fy = 160 + v * A.mzoom;
         gx[i] = (int16_t)(fx < -9999 ? -9999 : fx > 9999 ? 9999 : fx);
         gy[i] = (int16_t)(fy < -9999 ? -9999 : fy > 9999 ? 9999 : fy);
@@ -189,6 +189,11 @@ void map_frame(void) {
         gal_color(i, &cr, &cg, &cb);
         haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
         haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
+    }
+    {
+        double c0[3];
+        sc_center(sc_x, sc_y, sc_z, c0);
+        sbase[0] = c0[0] + gal_x(cur_gal) + A.mx; sbase[1] = c0[1] + gal_y(cur_gal); sbase[2] = c0[2] + gal_z(cur_gal) + A.mz;
     }
     hsc = 0; nscl = 0;
     if (A.mzoom < ZSC) {                 /* the superclusters around the cursor */
