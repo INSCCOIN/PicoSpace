@@ -22,13 +22,15 @@ void system_gen(const star_t *s, system_t *sys) {
 
     int target;
     switch (s->kind) {
-    case SK_MS:  target = rng_poisson(&r, 2.0f + 3.5f * (M > 1.5f ? 1.5f : M) / 1.5f + 1.0f); break;
+    case SK_MS:  target = rng_poisson(&r, 2.5f + 4.0f * (M > 1.5f ? 1.5f : M) / 1.5f + 1.0f); break;
     case SK_GIANT: case SK_SUPERGIANT: target = rng_poisson(&r, 3.0f); break;
     case SK_WD:  target = rng_f(&r) < 0.35f ? 1 + rng_poisson(&r, 1.5f) : 0; break;
     case SK_NS:  target = rng_f(&r) < 0.08f ? 1 + (int)(rng_u32(&r) % 3) : 0; break;
     default:     target = rng_f(&r) < 0.03f ? 1 : 0; break;
     }
     if (target > MAXP) target = MAXP;
+    rng_t xr = { s->seed ^ 0xCA4B0Eull };          /* a separate stream, so the rest is unchanged */
+    int carbon_rich = rng_f(&xr) < 0.1f;            /* a carbon-rich disc: graphite worlds */
 
     float a = rng_log(&r, 0.025f, 0.35f) * powf(M < 0.1f ? 0.1f : M, 0.4f);
     float engulf = s->radius * 0.00465f * 3.0f;     /* giants swallowed their inner planets */
@@ -113,6 +115,14 @@ void system_gen(const star_t *s, system_t *sys) {
             } else if (p->tsurf < 230 && w0 > 0.2f) { p->type = PT_ICE; p->water = w0 > 1 ? 1 : w0; }
             else if (pres < 0.01f) p->type = m < 0.02f ? PT_DWARF : PT_BARREN;
             else p->type = PT_DESERT;
+            {   /* rarer kinds, from the separate stream */
+                float u = rng_f(&xr);
+                int dry = p->type == PT_BARREN || p->type == PT_DESERT || p->type == PT_DWARF;
+                if (a < 0.15f && m < 0.6f && m > 0.02f && (dry || p->type == PT_LAVA) && u < 0.4f) {
+                    p->type = PT_IRON; p->atm = ATM_NONE; p->pressure = 0; p->tsurf = p->teq;
+                } else if (carbon_rich && (dry || p->type == PT_VENUS)) p->type = PT_CARBON;
+                else if (dry && p->tsurf > 90 && p->tsurf < 600 && u > 0.88f) p->type = PT_VOLCANIC;
+            }
 
             if ((p->type == PT_TERRAN || p->type == PT_OCEAN) && s->kind == SK_MS && s->age > 0.8f) {
                 float u = rng_f(&pr);
@@ -189,6 +199,9 @@ const char *planet_type_name(const planet_t *p) {
     case PT_ICE: return p->mass < 0.02f ? "Icy dwarf" : "Ice world";
     case PT_LAVA: return "Lava world";
     case PT_VENUS: return "Greenhouse world";
+    case PT_CARBON: return "Carbon world";
+    case PT_IRON: return "Iron world";
+    case PT_VOLCANIC: return "Volcanic world";
     case PT_ICEGIANT: return p->mass < 10 ? "Mini-Neptune" : "Ice giant";
     case PT_GASGIANT: return "Gas giant";
     default: return "Hot Jupiter";
@@ -212,7 +225,49 @@ float planet_esi(const planet_t *p) {
 void planet_color(const planet_t *p, uint8_t *r, uint8_t *g, uint8_t *b) {
     static const uint8_t c[PT__N][3] = {
         {150, 140, 130}, {160, 155, 150}, {215, 160, 100}, {90, 160, 120}, {60, 120, 230}, {210, 230, 250},
-        {255, 110, 40}, {235, 210, 140}, {120, 190, 230}, {220, 180, 130}, {200, 90, 60}
+        {255, 110, 40}, {235, 210, 140}, {70, 65, 75}, {175, 170, 165}, {235, 200, 70},
+        {120, 190, 230}, {220, 180, 130}, {200, 90, 60}
     };
-    *r = c[p->type][0]; *g = c[p->type][1]; *b = c[p->type][2];
+    if (p->type >= PT_ICEGIANT) {
+        float a[3], b[3];
+        giant_palette(p, a, b);
+        *r = (uint8_t)((a[0] + b[0]) * 127); *g = (uint8_t)((a[1] + b[1]) * 127); *b = (uint8_t)((a[2] + b[2]) * 127);
+        return;
+    }
+    /* each world a little its own colour */
+    rng_t q = { p->seed ^ 0xC0108ull };
+    float k[3];
+    for (int i = 0; i < 3; i++) k[i] = 0.82f + 0.36f * rng_f(&q);
+    int v[3];
+    for (int i = 0; i < 3; i++) { v[i] = (int)(c[p->type][i] * k[i]); if (v[i] > 255) v[i] = 255; }
+    *r = (uint8_t)v[0]; *g = (uint8_t)v[1]; *b = (uint8_t)v[2];
+}
+
+int planet_variant(const planet_t *p, int n) { return (int)((p->seed >> 23) % (uint64_t)n); }
+
+void giant_palette(const planet_t *p, float a[3], float b[3]) {
+    static const float GAS[7][6] = {
+        { 0.62f, 0.42f, 0.28f, 0.93f, 0.86f, 0.74f },   /* Jupiter tan */
+        { 0.78f, 0.68f, 0.48f, 0.92f, 0.86f, 0.66f },   /* Saturn gold */
+        { 0.55f, 0.32f, 0.38f, 0.90f, 0.72f, 0.70f },   /* rose */
+        { 0.35f, 0.48f, 0.40f, 0.78f, 0.84f, 0.70f },   /* sage, ammonia-poor */
+        { 0.42f, 0.40f, 0.55f, 0.80f, 0.78f, 0.90f },   /* lavender haze */
+        { 0.60f, 0.30f, 0.15f, 0.95f, 0.70f, 0.40f },   /* rust and amber */
+        { 0.50f, 0.52f, 0.55f, 0.88f, 0.90f, 0.92f },   /* pale grey */
+    };
+    static const float ICE[4][6] = {
+        { 0.25f, 0.42f, 0.82f, 0.40f, 0.60f, 0.90f },   /* deep blue */
+        { 0.42f, 0.66f, 0.85f, 0.55f, 0.80f, 0.88f },   /* cyan */
+        { 0.20f, 0.55f, 0.55f, 0.45f, 0.80f, 0.75f },   /* teal */
+        { 0.38f, 0.38f, 0.75f, 0.62f, 0.60f, 0.92f },   /* indigo */
+    };
+    const float *c;
+    if (p->type == PT_ICEGIANT) c = ICE[planet_variant(p, 4)];
+    else if (p->type == PT_HOTJUP) {
+        static const float H[3][6] = { { 0.20f, 0.08f, 0.07f, 0.45f, 0.20f, 0.12f },
+                                       { 0.10f, 0.10f, 0.18f, 0.35f, 0.22f, 0.40f },
+                                       { 0.30f, 0.12f, 0.05f, 0.70f, 0.40f, 0.15f } };
+        c = H[planet_variant(p, 3)];
+    } else c = GAS[planet_variant(p, 7)];
+    for (int i = 0; i < 3; i++) { a[i] = c[i]; b[i] = c[3 + i]; }
 }

@@ -60,7 +60,7 @@ static int nfar, nbuild, build_pos = -1;
 static int32_t fsx, fsy, fsz, bsx, bsy, bsz;
 
 /* deep-sky objects in the 7x7 cells of 1000 ly around the camera */
-#define DSO_MAX 160
+#define DSO_MAX 400
 #define DSO_R   3
 static dso_t dsl[DSO_MAX];
 static int ndsl, dso_ok;
@@ -645,23 +645,65 @@ static void build_nebulae(void) {
     gbase_update();                                  /* the galaxy may have changed in galaxy_check */
     if (S.dso) for (int i = 0; i < ndsl; i++) {
         const dso_t *d = &dsl[i];
-        if (d->type != DSO_EMIS && d->type != DSO_PN) continue;
+        int t = d->type;
+        if (t == DSO_OPEN || t == DSO_GLOB) continue;
         float x = d->x - (float)A.cam.px, y = d->y - (float)A.cam.py, z = d->z - (float)A.cam.pz;
         float dist = sqrtf(x * x + y * y + z * z);
+        float near = dist < d->radius * 8 ? 1 : 0.6f;
         rng_t r = { d->seed };
-        int nb = d->type == DSO_EMIS ? 12 : 4;
-        float spread = d->type == DSO_EMIS ? 0.6f : 0.35f;
-        float br = (d->type == DSO_EMIS ? 0.32f : 0.55f) * (dist < d->radius * 8 ? 1 : 0.6f);
+        float R = d->radius;
+        int nb;
+        float br;
+        switch (t) {
+        case DSO_EMIS: nb = 16; br = 0.30f; break;
+        case DSO_REFL: nb = 9; br = 0.22f; break;
+        case DSO_SNR: nb = 22; br = 0.26f; break;
+        case DSO_DARK: nb = 10; br = 0.3f; break;
+        default: nb = d->shape ? 10 : 5; br = 0.5f; break;        /* planetary */
+        }
+        br *= near;
+        /* a tilt for shells and lobes, from the seed */
+        float ax = rng_normal(&r), ay = rng_normal(&r), az = rng_normal(&r), al = sqrtf(ax * ax + ay * ay + az * az) + 1e-6f;
+        ax /= al; ay /= al; az /= al;
         for (int b = 0; b < nb; b++) {
-            float bx = x + rng_normal(&r) * d->radius * spread, by = y + rng_normal(&r) * d->radius * spread * 0.6f,
-                  bz = z + rng_normal(&r) * d->radius * spread;
+            float ox, oy, oz, rs = 0.5f;
+            int second = 0;
+            if (t == DSO_SNR || (t == DSO_PN && d->shape == 1) || (t == DSO_EMIS && d->shape == 2)) {
+                /* a shell: knots on a sphere, filaments of two gases */
+                float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
+                if (t == DSO_PN) { ct *= 0.25f; st = sqrtf(1 - ct * ct); }       /* a ring */
+                if (t == DSO_SNR && d->shape == 1 && ph > 4.4f) continue;     /* torn open on one side */
+                float k = R * (t == DSO_EMIS ? 0.7f : 0.85f);
+                ox = st * cosf(ph) * k; oy = ct * k; oz = st * sinf(ph) * k;
+                rs = t == DSO_SNR ? 0.32f : 0.3f;
+                second = (b & 1);
+            } else if (t == DSO_PN && d->shape == 2) {                       /* bipolar: two lobes */
+                float s = (b & 1) ? 1.0f : -1.0f, f = 0.3f + 0.7f * rng_f(&r);
+                ox = ax * s * R * f + rng_normal(&r) * R * 0.25f;
+                oy = ay * s * R * f + rng_normal(&r) * R * 0.25f;
+                oz = az * s * R * f + rng_normal(&r) * R * 0.25f;
+                rs = 0.35f; second = b < 2;
+            } else if (t == DSO_EMIS && d->shape == 1) {                     /* pillars: knots in columns */
+                int col = b % 3;
+                float cx = cosf(col * 2.1f + d->seed) * R * 0.4f, cz = sinf(col * 2.1f + d->seed) * R * 0.4f, h = rng_f(&r);
+                ox = cx + rng_normal(&r) * R * 0.08f; oz = cz + rng_normal(&r) * R * 0.08f; oy = (h - 0.5f) * R * 1.2f;
+                rs = 0.28f; second = h > 0.85f;
+            } else {                                                         /* a cloud */
+                float sp = t == DSO_PN ? 0.35f : t == DSO_REFL ? 0.45f : 0.6f;
+                ox = rng_normal(&r) * R * sp; oy = rng_normal(&r) * R * sp * 0.6f; oz = rng_normal(&r) * R * sp;
+                second = t == DSO_EMIS ? b % 4 == 3 : t == DSO_PN ? 0 : b % 3 == 2;
+                if (t == DSO_DARK) second = b == 0;
+            }
             float sx, sy, dep;
-            int tint = b % 3 == 2;                    /* some knots shade toward white */
-            if (!project(bx, by, bz, &sx, &sy, &dep)) continue;
-            float rad = fo * d->radius * 0.5f / dep;
+            if (!project(x + ox, y + oy, z + oz, &sx, &sy, &dep)) continue;
+            float rad = FOCAL * R * rs / dep;
             if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
-            haze_blob(sx, sy, rad, br, tint ? (d->r + 255) / 2 : d->r, tint ? (d->g + 200) / 2 : d->g,
-                      tint ? (d->b + 220) / 2 : d->b);
+            if (second) haze_blob(sx, sy, rad * (t == DSO_DARK ? 1.3f : 0.8f), br * (t == DSO_DARK ? 0.35f : 0.9f), d->r2, d->g2, d->b2);
+            else haze_blob(sx, sy, rad, br, d->r, d->g, d->b);
+        }
+        if (t == DSO_PN || t == DSO_REFL) {                  /* the star at the heart */
+            float sx, sy, dep;
+            if (project(x, y, z, &sx, &sy, &dep)) haze_blob(sx, sy, FOCAL * R * 0.08f / dep, 0.5f * near, 220, 235, 255);
         }
     }
     {   /* other superclusters: faint glowing clouds; their places are worked out once per supercluster */
@@ -718,13 +760,32 @@ static void build_nebulae(void) {
         if (!project(x, y, z, &sx, &sy, &dep)) continue;
         float R = 45000;
         if (sx < -400 || sx > SCR_W + 400 || sy < -400 || sy > SCR_H + 400) continue;
-        haze_blob(sx, sy, fo * R * 0.3f / dep, 0.6f, 255, 225, 180);         /* the warm core */
+        int gm = i == cur_gal ? cur_morph : gal_morph(i);
+        rng_t q = { gal_seed(i) * 0x9E3779B97F4A7C15ull + 7 };
+        if (gm == GM_ELLIPTICAL) {                                             /* one smooth glow */
+            haze_blob(sx, sy, fo * R * 0.55f / dep, 0.5f, gr, gg, gb);
+            haze_blob(sx, sy, fo * R * 0.22f / dep, 0.6f, 255, 220, 170);
+            continue;
+        }
+        haze_blob(sx, sy, fo * R * (gm == GM_LENTICULAR ? 0.4f : gm == GM_IRREGULAR ? 0.15f : 0.3f) / dep,
+                  gm == GM_RING ? 0.45f : 0.6f, 255, 225, 180);                 /* the warm core */
         if (fo * R / dep < 3) continue;                                       /* too small for a disc */
-        for (int b = 0; b < 8; b++) {
-            float an = b * 0.785398f, ca = cosf(an) * R * 0.55f, sa = sinf(an) * R * 0.55f;
+        int nb = gm == GM_RING ? 14 : gm == GM_IRREGULAR ? 6 : 8;
+        float qa = rng_f(&q) * 6.2831853f;
+        for (int b = 0; b < nb; b++) {
+            float an = b * 6.2831853f / nb + qa, rr = R * (gm == GM_RING ? 0.6f : 0.55f), sz = 0.4f, bb = 0.2f;
+            if (gm == GM_IRREGULAR) { an = rng_f(&q) * 6.2831853f; rr = R * rng_range(&q, 0.1f, 0.6f); sz = rng_range(&q, 0.15f, 0.35f); bb = 0.3f; }
+            if (gm == GM_RING) { sz = 0.2f; bb = 0.22f; }
+            if (gm == GM_LENTICULAR) { rr = R * 0.4f; bb = 0.12f; }
+            float ca = cosf(an) * rr, sa = sinf(an) * rr;
             float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
             if (!project(px, py, pz, &sx, &sy, &dep)) continue;
-            haze_blob(sx, sy, fo * R * 0.4f / dep, 0.2f, gr, gg, gb);
+            haze_blob(sx, sy, fo * R * sz / dep, bb, gr, gg, gb);
+        }
+        if (gm == GM_BARRED) for (int b = -1; b <= 1; b += 2) {               /* the bar */
+            float ca = cosf(qa) * R * 0.2f * b, sa = sinf(qa) * R * 0.2f * b;
+            float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
+            if (project(px, py, pz, &sx, &sy, &dep)) haze_blob(sx, sy, fo * R * 0.15f / dep, 0.4f, 255, 220, 170);
         }
     }
 }

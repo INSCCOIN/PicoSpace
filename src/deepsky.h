@@ -3,13 +3,14 @@
 #pragma once
 #include <stdint.h>
 
-enum { DSO_OPEN, DSO_GLOB, DSO_EMIS, DSO_PN };
+enum { DSO_OPEN, DSO_GLOB, DSO_EMIS, DSO_PN, DSO_REFL, DSO_SNR, DSO_DARK };
 
 typedef struct {
     float x, y, z;                 /* galactic position, ly */
     float radius;                  /* ly */
     uint32_t seed;
     uint8_t type, r, g, b;
+    uint8_t r2, g2, b2, shape;     /* a second colour, and a shape variant */
     uint16_t members;              /* stars drawn when close */
     float lum;                     /* total, Lsun: how it looks from afar */
 } dso_t;

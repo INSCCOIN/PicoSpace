@@ -96,11 +96,16 @@ static col_t surface(const planet_t *p, float x, float y, float z, float lat) {
         col_t c;
         if (h < sea) {
             float d = smoothf(sea - 0.12f, sea, h);
-            c = mixc(C(0.02f, 0.07f, 0.26f), C(0.06f, 0.30f, 0.50f), d);
+            static const float SEA[4][6] = { { 0.02f, 0.07f, 0.26f, 0.06f, 0.30f, 0.50f }, { 0.01f, 0.12f, 0.20f, 0.05f, 0.42f, 0.45f },
+                                             { 0.03f, 0.05f, 0.18f, 0.12f, 0.22f, 0.48f }, { 0.04f, 0.10f, 0.12f, 0.15f, 0.35f, 0.30f } };
+            const float *q = SEA[planet_variant(p, 4)];
+            c = mixc(C(q[0], q[1], q[2]), C(q[3], q[4], q[5]), d);
         } else {
             float t = smoothf(sea, sea + 0.25f, h);
             col_t low, high = C(0.48f, 0.42f, 0.36f);
-            if (p->life == LIFE_COMPLEX) low = p->tsurf > 305 ? C(0.55f, 0.45f, 0.25f) : C(0.16f, 0.38f, 0.12f);
+            static const col_t LIFE[6] = { { 0.16f, 0.38f, 0.12f }, { 0.10f, 0.30f, 0.16f }, { 0.35f, 0.18f, 0.30f },
+                                           { 0.45f, 0.20f, 0.12f }, { 0.30f, 0.35f, 0.10f }, { 0.12f, 0.25f, 0.32f } };
+            if (p->life == LIFE_COMPLEX) low = p->tsurf > 305 ? C(0.55f, 0.45f, 0.25f) : LIFE[planet_variant(p, 6)];
             else if (p->life == LIFE_MICROBIAL) low = C(0.38f, 0.30f, 0.28f);
             else low = C(0.45f, 0.36f, 0.28f);
             c = mixc(low, high, t);
@@ -115,17 +120,53 @@ static col_t surface(const planet_t *p, float x, float y, float z, float lat) {
     }
     case PT_DESERT: {
         float h = fbm(x * 2.2f, y * 2.2f, z * 2.2f, 6);
-        col_t c = mixc(C(0.50f, 0.30f, 0.17f), C(0.82f, 0.62f, 0.40f), h);
+        static const float DES[4][6] = { { 0.50f, 0.30f, 0.17f, 0.82f, 0.62f, 0.40f }, { 0.55f, 0.20f, 0.10f, 0.85f, 0.45f, 0.25f },
+                                         { 0.45f, 0.42f, 0.30f, 0.85f, 0.80f, 0.62f }, { 0.40f, 0.36f, 0.38f, 0.75f, 0.68f, 0.66f } };
+        const float *q = DES[planet_variant(p, 4)];
+        col_t c = mixc(C(q[0], q[1], q[2]), C(q[3], q[4], q[5]), h);
         float dune = sinf((x + y * 0.3f) * 40 + h * 12) * 0.5f + 0.5f;
         c = mixc(c, C(0.88f, 0.70f, 0.48f), dune * 0.15f);
         if (alat > 1.35f && p->tsurf < 260) c = mixc(c, C(0.92f, 0.9f, 0.88f), 0.8f);
         return c;
     }
-    case PT_BARREN: case PT_DWARF: case PT_ICE: {
+    case PT_CARBON: {                 /* graphite plains, tar lowlands, diamond-bright peaks */
+        float h = fbm(x * 2.4f, y * 2.4f, z * 2.4f, 6);
+        col_t c = mixc(C(0.06f, 0.05f, 0.05f), C(0.30f, 0.28f, 0.30f), h);
+        if (h < 0.4f) c = mixc(C(0.10f, 0.06f, 0.03f), c, smoothf(0.32f, 0.4f, h));
+        if (h > 0.68f) c = mixc(c, C(0.75f, 0.80f, 0.85f), smoothf(0.68f, 0.76f, h));
+        return c;
+    }
+    case PT_VOLCANIC: {               /* sulfur plains, dark lava flows, glowing vents */
+        float h = fbm(x * 2.8f, y * 2.8f, z * 2.8f, 5);
+        float r = 1 - fabsf(fbm(x * 4, y * 4, z * 4, 4) - 0.5f) * 2;
+        col_t c = mixc(C(0.75f, 0.62f, 0.20f), C(0.95f, 0.88f, 0.50f), h);
+        c = mixc(c, C(0.55f, 0.30f, 0.12f), smoothf(0.55f, 0.75f, fbm(x * 6 + 9, y * 6, z * 6, 3)) * 0.6f);
+        c = mixc(c, C(0.12f, 0.09f, 0.08f), smoothf(0.8f, 0.9f, r));
+        float v = fbm(x * 9 + 3, y * 9, z * 9, 2);
+        if (v > 0.74f) c = mixc(c, C(1.0f, 0.4f, 0.1f), smoothf(0.74f, 0.8f, v));
+        return c;
+    }
+    case PT_BARREN: case PT_DWARF: case PT_ICE: case PT_IRON: {
+        if (p->type == PT_IRON) {     /* metal-rich: bright, steely, heavily cratered */
+            float h = fbm(x * 3, y * 3, z * 3, 5);
+            col_t c = mixc(C(0.35f, 0.34f, 0.36f), C(0.72f, 0.70f, 0.68f), h);
+            for (int i = 0; i < NCRATER; i++) {
+                float d = x * crater[i][0] + y * crater[i][1] + z * crater[i][2], rr = crater[i][3];
+                if (d < 1 - rr * rr * 0.6f) continue;
+                float ang = acosf(clampf(d, -1, 1)) / rr;
+                if (ang < 0.85f) c = C(c.r * 0.6f, c.g * 0.6f, c.b * 0.62f);
+                else if (ang < 1.1f) c = C(clampf(c.r * 1.35f, 0, 1), clampf(c.g * 1.3f, 0, 1), clampf(c.b * 1.25f, 0, 1));
+            }
+            return c;
+        }
         int icy = p->type == PT_ICE;
         float h = fbm(x * 2.5f, y * 2.5f, z * 2.5f, 5);
+        static const float ROCK[4][3] = { { 1, 1, 1 }, { 1.12f, 0.95f, 0.85f }, { 0.9f, 0.95f, 1.05f }, { 1.08f, 1.0f, 0.82f } };
+        static const float ICEC[3][3] = { { 1, 1, 1 }, { 1.05f, 0.92f, 0.90f }, { 0.88f, 0.98f, 1.02f } };
+        const float *t = icy ? ICEC[planet_variant(p, 3)] : ROCK[planet_variant(p, 4)];
         col_t c = icy ? mixc(C(0.62f, 0.70f, 0.78f), C(0.93f, 0.95f, 0.98f), h)
                       : mixc(C(0.28f, 0.26f, 0.25f), C(0.62f, 0.58f, 0.55f), h);
+        c = C(c.r * t[0], c.g * t[1], c.b * t[2]);
         if (icy) {
             float r = 1 - fabsf(fbm(x * 3, y * 3, z * 3, 4) - 0.5f) * 2;
             if (r > 0.94f) c = mixc(c, C(0.55f, 0.38f, 0.30f), smoothf(0.94f, 0.99f, r));
@@ -157,20 +198,13 @@ static col_t surface(const planet_t *p, float x, float y, float z, float lat) {
         float nb = p->type == PT_ICEGIANT ? 5 : 9 + (nseed & 7);
         float band = sinf(lat * nb + turb * 3.2f) * 0.5f + 0.5f;
         float fine = sinf(lat * nb * 3.1f + turb * 6) * 0.5f + 0.5f;
-        col_t a, b, c;
-        if (p->type == PT_ICEGIANT) {
-            if (p->teq < 90) { a = C(0.42f, 0.66f, 0.85f); b = C(0.55f, 0.80f, 0.88f); }
-            else { a = C(0.25f, 0.42f, 0.82f); b = C(0.40f, 0.60f, 0.90f); }
-            c = mixc(a, b, band * 0.5f + fine * 0.15f);
-        } else if (p->type == PT_HOTJUP) {
-            a = C(0.20f, 0.08f, 0.07f); b = C(0.45f, 0.20f, 0.12f);
-            c = mixc(a, b, band);
-        } else if (p->teq < 110) {
-            a = C(0.78f, 0.68f, 0.48f); b = C(0.92f, 0.86f, 0.66f);
-            c = mixc(a, b, band * 0.8f + fine * 0.2f);
-        } else {
-            a = C(0.62f, 0.42f, 0.28f); b = C(0.93f, 0.86f, 0.74f);
-            c = mixc(a, b, band * 0.8f + fine * 0.2f);
+        col_t c;
+        {
+            float pa[3], pb[3];
+            giant_palette(p, pa, pb);
+            col_t a = C(pa[0], pa[1], pa[2]), b = C(pb[0], pb[1], pb[2]);
+            c = p->type == PT_ICEGIANT ? mixc(a, b, band * 0.5f + fine * 0.15f)
+              : p->type == PT_HOTJUP ? mixc(a, b, band) : mixc(a, b, band * 0.8f + fine * 0.2f);
         }
         /* one great storm */
         float sl = 0.35f * ((nseed >> 8 & 1) ? 1 : -1);
@@ -269,6 +303,7 @@ static void setup(void) {
     default: break;
     }
     if (p->type == PT_LAVA) amb = 40;
+    if (p->type == PT_VOLCANIC) amb = 12;
     if (p->type == PT_HOTJUP) amb = 30;
     if (p->rings) {
         ring_on = 1;

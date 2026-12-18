@@ -18,6 +18,14 @@ is built in). Put it in a folder of its own and run it.
 
 More screenshots of every view are in **[Demo.md](Demo.md)**.
 
+## Variety
+
+- Galaxies come in six shapes: spiral, barred spiral, elliptical, lenticular, irregular and ring. Your home galaxy is always a spiral.
+- Superclusters are clouds, walls, filaments or knots. Their shape shows best with fewer galaxies; at 4096 every cell of the grid is full.
+- Nebulae: emission nebulae in six colours (shaped as clouds, pillars or bubbles), planetary nebulae (round, ring or bipolar), reflection nebulae, supernova remnants and dark clouds.
+- Planets: carbon, iron and volcanic worlds join the others. Gas giants, ice giants, oceans, deserts and alien plant life each come in several colour schemes.
+- On the galaxy map, the range rings reach the edges of the screen at every zoom.
+
 ## What is simulated
 
 **Galaxy**

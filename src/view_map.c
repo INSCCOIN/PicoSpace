@@ -230,8 +230,25 @@ void map_frame(void) {
         if (hx < -rad - 2 || hy < -rad - 2 || hx > mhw + rad + 2 || hy > MAP_HZ + rad + 2) continue;
         uint8_t cr, cg, cb;
         gal_color(i, &cr, &cg, &cb);
-        haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
-        haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
+        int gm = gal_morph(i);
+        if (gm == GM_ELLIPTICAL) {
+            haze_splat(&hz, hx, hy, rad * 0.7f > 80 ? 80 : rad * 0.7f, cr * 1.1f, cg * 1.1f, cb * 1.1f);
+            haze_splat(&hz, hx, hy, rad * 0.25f, 320, 270, 200);
+        } else if (gm == GM_IRREGULAR) {
+            rng_t q = { gal_seed(i) * 77ull + 1 };
+            for (int k = 0; k < 4; k++)
+                haze_splat(&hz, hx + rng_normal(&q) * rad * 0.35f, hy + rng_normal(&q) * rad * 0.25f, rad * 0.3f > 40 ? 40 : rad * 0.3f, cr, cg, cb);
+        } else if (gm == GM_RING) {
+            for (int k = 0; k < 10; k++) {
+                float a = k * 0.6283f, u, v;
+                mproj(cosf(a), 0, sinf(a), &u, &v);
+                haze_splat(&hz, hx + u * rad * 0.65f, hy + v * rad * 0.65f, rad * 0.18f > 30 ? 30 : rad * 0.18f, cr * 0.8f, cg * 0.8f, cb * 0.8f);
+            }
+            haze_splat(&hz, hx, hy, rad * 0.15f, 300, 260, 200);
+        } else {
+            haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
+            haze_splat(&hz, hx, hy, rad * (gm == GM_LENTICULAR ? 0.45f : 0.3f), 300, 260, 200);
+        }
     }
     {
         double c0[3];
@@ -267,17 +284,34 @@ void map_frame(void) {
                     if (hr < 1.0f) hr = 1.0f;
                     if (hr < 2.5f) {                                /* far out: one soft dot */
                         haze_splat(&hz, u * hk, v * hk, hr * 0.8f, r * 1.7f, g * 1.7f, b * 1.7f);
-                    } else {   /* a few clumps strung along a filament, each supercluster its own shape */
+                    } else {   /* each supercluster drawn in its own shape */
                         rng_t q = { sc_seed_of(x, y, z) * 2654435761ull + 5 };
+                        int sm = sc_morph(x, y, z);
                         float sz = 0.6f + rng_f(&q) * 0.8f, ang = rng_f(&q) * 6.2831853f;
                         float ax = cosf(ang), ay = sinf(ang);
-                        int nk = 3 + (int)(rng_f(&q) * 4);
+                        int nk = sm == SM_FILAMENT ? 7 + (int)(rng_f(&q) * 4) : sm == SM_WALL ? 9 : sm == SM_KNOTS ? 4 : 5;
+                        float bend = rng_range(&q, -0.5f, 0.5f);
                         for (int c = 0; c < nk; c++) {
-                            float t = (c - (nk - 1) * 0.5f) * 0.45f * sz;
-                            float ox = (ax * t + rng_normal(&q) * 0.22f * sz) * hr, oy = (ay * t + rng_normal(&q) * 0.22f * sz) * hr;
-                            float cr = hr * sz * (0.35f + rng_f(&q) * 0.35f);
+                            float t = (c - (nk - 1) * 0.5f) / (nk > 1 ? nk - 1 : 1), ox, oy, cr, br = 0.45f + rng_f(&q) * 0.5f;
+                            if (sm == SM_FILAMENT) {          /* a long thin bending thread */
+                                float L = 1.3f * sz;
+                                ox = ax * t * L - ay * bend * (1 - 4 * t * t) * 0.3f;
+                                oy = ay * t * L + ax * bend * (1 - 4 * t * t) * 0.3f;
+                                ox += rng_normal(&q) * 0.04f; oy += rng_normal(&q) * 0.04f;
+                                cr = hr * sz * 0.18f;
+                            } else if (sm == SM_WALL) {       /* a broad flat sheet seen at an angle */
+                                float s2 = rng_range(&q, -1, 1), t2 = rng_range(&q, -1, 1);
+                                ox = (ax * s2 * 0.9f - ay * t2 * 0.25f) * sz; oy = (ay * s2 * 0.9f + ax * t2 * 0.25f) * sz;
+                                cr = hr * sz * 0.3f;
+                            } else if (sm == SM_KNOTS) {      /* a few bright tight groups */
+                                ox = rng_normal(&q) * 0.45f * sz; oy = rng_normal(&q) * 0.45f * sz;
+                                cr = hr * sz * 0.16f; br *= 1.5f;
+                            } else {                          /* a round cloud */
+                                ox = rng_normal(&q) * 0.25f * sz; oy = rng_normal(&q) * 0.25f * sz;
+                                cr = hr * sz * 0.45f;
+                            }
+                            ox *= hr; oy *= hr;
                             if (cr < 0.8f) cr = 0.8f;
-                            float br = 0.45f + rng_f(&q) * 0.5f;
                             haze_splat(&hz, u * hk + ox, v * hk + oy, cr > 60 ? 60 : cr, r * br, g * br, b * br);
                         }
                         haze_splat(&hz, u * hk, v * hk, hr * 0.15f * sz + 0.5f, r * 0.8f, g * 0.8f, b * 0.8f);
@@ -327,22 +361,36 @@ void map_frame(void) {
     char buf[32];
     int far_view = A.mzoom < ZGAL * 0.5f;
 
-    int rl_x[4], rl_y[4];
-    float rl_d[4];
+#define NRING 64
+    int rl_x[NRING], rl_y[NRING], nring = 0;
+    float rl_d[NRING];
     if (far_view) {
-        /* range rings around the galaxy you are in, in its plane */
-        const uint16_t RING = rgb565(45, 60, 90);
-        for (int k = 1; k <= 4; k++) {
-            float rr = (float)(nice * k * 1.0);
-            for (int j = 0; j < 120; j++) {       /* a fine dotted circle */
-                float an = j * (6.2831853f / 120), u, v;
+        /* range rings around the galaxy you are in, in its plane, out past every corner of the screen */
+        const uint16_t RING = rgb565(70, 92, 135);
+        float cu, cv;
+        mproj((float)(-A.mx), 0, (float)(-A.mz), &cu, &cv);
+        float ccx = cu * A.mzoom, ccy = cv * A.mzoom;           /* the rings' centre, from the screen's */
+        float reach = (sqrtf(ccx * ccx + ccy * ccy) + sqrtf((float)(CX * CX + CY * CY))) / A.mzoom;
+        float tcs = tc > 0.15f ? tc : 0.15f;                    /* tilted rings look squashed: go further */
+        double step = nice;
+        int kmax = (int)(reach / tcs / step) + 1;
+        while (kmax > NRING) { step *= 2; kmax = (int)(reach / tcs / step) + 1; }
+        for (int k = 1; k <= kmax; k++) {
+            float rr = (float)(step * k);
+            float rpx = rr * A.mzoom;
+            int nd = (int)(rpx * 1.5f);                         /* dots spaced a few pixels apart */
+            if (nd < 60) nd = 60;
+            if (nd > 1500) nd = 1500;
+            for (int j = 0; j < nd; j++) {
+                float an = j * (6.2831853f / nd), u, v;
                 mproj((float)(-A.mx) + rr * cosf(an), 0, (float)(-A.mz) + rr * sinf(an), &u, &v);
-                gfx_pset(CX + (int)(u * A.mzoom), CY + (int)(v * A.mzoom), RING);
+                int px = CX + (int)(u * A.mzoom), py = CY + (int)(v * A.mzoom);
+                if (px >= 0 && py >= 0 && px < SCR_W && py < SCR_H) gfx_pset(px, py, RING);
             }
             float u, v;
             mproj((float)(-A.mx) + rr * 0.7071f, 0, (float)(-A.mz) - rr * 0.7071f, &u, &v);
-            rl_x[k - 1] = CX + (int)(u * A.mzoom) + 3; rl_y[k - 1] = CY + (int)(v * A.mzoom) - 6;
-            rl_d[k - 1] = rr;
+            rl_x[nring] = CX + (int)(u * A.mzoom) + 3; rl_y[nring] = CY + (int)(v * A.mzoom) - 6;
+            rl_d[nring++] = rr;
         }
         /* small galaxies: a soft dot with a bright core; when tilted, a line down to the plane */
         for (int i = 0; i < ngal && A.mzoom >= ZSC * 0.25f; i++) {
@@ -393,7 +441,7 @@ void map_frame(void) {
             lx[nl] = (int16_t)(gx[hover] + hs + 3); ly[nl] = (int16_t)(gy[hover] - hs);
             lw[nl++] = (int16_t)(FONT_W * (int)strlen(gal_name(hover)) + 4);
         }
-        for (int k = 0; k < 4; k++) {          /* ring distances, where they fit */
+        for (int k = 0; k < nring; k++) {      /* ring distances, where they fit */
             fmt_dist_ly(buf, sizeof buf, rl_d[k]);
             int x = rl_x[k], y = rl_y[k], w = FONT_W * (int)strlen(buf), clash = 0;
             if (x < 0 || x + w > SCR_W || y < 40 || y > SCR_H - 54) continue;
@@ -490,7 +538,7 @@ void map_frame(void) {
 
     gfx_shade(0, 0, SCR_W, 15);
     if (A.mzoom < ZSC) gfx_textf(3, 2, C_ACCENT, "%s supercluster", sc_name(sc_x, sc_y, sc_z));
-    else gfx_textf(3, 2, C_ACCENT, "%s galaxy", gal_name(cur_gal));
+    else gfx_textf(3, 2, C_ACCENT, "%s galaxy (%s)", gal_name(cur_gal), morph_name(cur_morph));
     gfx_textf(SCR_W - 3 - FONT_W * (ngal >= 1000 ? 16 : 14), 2, C_DIM, "galaxy %3d/%d", cur_gal + 1, ngal);
 
     /* what is under the cursor */
@@ -505,7 +553,7 @@ void map_frame(void) {
         gfx_textf(SCR_W - 3 - FONT_W * 14, SCR_H - 38, C_DIM, "%5d %5d %5d", hsx, hsy, hsz);
         fmt_dist_ly(buf, sizeof buf, hsd);
         gfx_textf(3, SCR_H - 26, C_TEXT, here ? "You are here (%s from its core)" : "%s from you", buf);
-        gfx_text(3, SCR_H - 13, "Supercluster", C_DIM);
+        gfx_textf(3, SCR_H - 13, C_DIM, "%s supercluster", sc_morph_name(sc_morph(hsx, hsy, hsz)));
         gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, here ? "ENTER zoom in   N name" : "ENTER go   N name", C_ACCENT);
     } else if (other) {
         dx = gal_x(hover) - gal_x(cur_gal) - A.cam.px; dy = gal_y(hover) - gal_y(cur_gal) - A.cam.py;
@@ -514,7 +562,7 @@ void map_frame(void) {
         gfx_textf(SCR_W - 3 - FONT_W * 12, SCR_H - 38, C_DIM, "seed %u", (unsigned)(gal_seed(hover) % 100000));
         fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dy * dy + dz * dz));
         gfx_textf(3, SCR_H - 26, C_TEXT, "%s from you", buf);
-        gfx_text(3, SCR_H - 13, "Spiral galaxy", C_DIM);
+        gfx_textf(3, SCR_H - 13, C_DIM, "%s galaxy", morph_name(gal_morph(hover)));
         gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, "ENTER fly in   H help", C_ACCENT);
     } else {
         dx = A.mx - A.cam.px; dz = A.mz - A.cam.pz; dy = A.cam.py - 20;

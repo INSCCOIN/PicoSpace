@@ -18,6 +18,12 @@ uint32_t universe_seed;
 gpoint_t bg_pts[NBG];
 
 static int   n_arms;
+int cur_morph;
+static float bar_c, bar_s, bar_len;            /* barred: the bar's direction and half-length */
+static float ring_r0;                          /* ring galaxies: the ring's radius */
+static float ell_q;                            /* ellipticals: flattening */
+#define NCLUMP 14
+static float clump[NCLUMP][4];                 /* irregulars: x, z, radius, strength */
 static double pitch_k, arm_rot;
 static char  arm_names[4][16];
 static char  region_buf[40];
@@ -45,6 +51,27 @@ void make_name(uint64_t seed, char *out, int len) {
 
 
 /* ---------------- galaxy shape ---------------- */
+int gal_morph_seed(uint32_t seed) {
+    if (seed == universe_seed) return GM_SPIRAL;          /* home is always a spiral */
+    uint32_t u = (uint32_t)(mix64((uint64_t)seed * 0x5DEECE66Dull + 0x4D0) % 100);
+    return u < 33 ? GM_SPIRAL : u < 55 ? GM_BARRED : u < 73 ? GM_ELLIPTICAL : u < 82 ? GM_LENTICULAR : u < 93 ? GM_IRREGULAR : GM_RING;
+}
+const char *morph_name(int m) {
+    static const char *const N[] = { "Spiral", "Barred spiral", "Elliptical", "Lenticular", "Irregular", "Ring" };
+    return m >= 0 && m < GM__N ? N[m] : "";
+}
+
+/* star-forming strength for the shapes without spiral arms */
+static float clump_strength(float x, float z) {
+    float s = 0;
+    for (int i = 0; i < NCLUMP; i++) {
+        float dx = x - clump[i][0], dz = z - clump[i][1], r = clump[i][2];
+        float q = (dx * dx + dz * dz) / (r * r);
+        if (q < 9) s += clump[i][3] * expf(-q);
+    }
+    return s > 1 ? 1 : s;
+}
+
 static inline double smooth(double a, double b, double x) {
     double t = (x - a) / (b - a);
     if (t < 0) t = 0;
@@ -55,7 +82,7 @@ static inline double smooth(double a, double b, double x) {
 /* 1 on the centre line of a spiral arm, falling to ~0 between arms.
  * Single precision: the RP2350 has a float unit but does doubles in software. */
 static float arm_k, arm_r0;
-static float arm_strength(double xd, double zd, int *idx) {
+static float spiral_arm(double xd, double zd, int *idx) {
     float x = (float)xd, z = (float)zd;
     float r = sqrtf(x * x + z * z);
     if (r < 500) r = 500;
@@ -70,6 +97,20 @@ static float arm_strength(double xd, double zd, int *idx) {
     return expf(-(f * f) * 41.3223f);            /* 1 / (2 * 0.11^2) */
 }
 
+static float arm_strength(double xd, double zd, int *idx) {
+    float x = (float)xd, z = (float)zd;
+    switch (cur_morph) {
+    case GM_ELLIPTICAL: case GM_LENTICULAR: if (idx) *idx = 0; return 0;
+    case GM_IRREGULAR: if (idx) *idx = 0; return clump_strength(x, z);
+    case GM_RING: {
+        float r = sqrtf(x * x + z * z), d = (r - ring_r0) / 3500.0f;
+        if (idx) *idx = 0;
+        return expf(-d * d);
+    }
+    default: return spiral_arm(xd, zd, idx);
+    }
+}
+
 float galaxy_arm(double x, double z) { return arm_strength(x, z, NULL); }
 
 static float arm_factor(double x, double z, float r) {
@@ -81,11 +122,41 @@ double galaxy_density(double xd, double yd, double zd) {
     float x = (float)xd, y = (float)yd, z = (float)zd;
     float r = sqrtf(x * x + z * z);
     float rs = sqrtf(r * r + y * y * 2.5f);
+    switch (cur_morph) {
+    case GM_ELLIPTICAL: {                  /* one smooth old ellipsoid */
+        float re = sqrtf(r * r + y * y / (ell_q * ell_q));
+        if (re > 60000) return 0;
+        return 2.0f * expf(-re * (1.0f / 2200)) + 0.012f * expf(-re * (1.0f / 9000)) + 3e-6f * expf(-re * (1.0f / 20000));
+    }
+    case GM_LENTICULAR: {                  /* a smooth disc, no arms, a big bulge */
+        float disc = 0.005f * expf(-(r - 20000) * (1.0f / 7000) - fabsf(y) * (1.0f / 600));
+        if (r > 40000) disc *= expf(-(r - 40000) * (1.0f / 2500));
+        return disc + 2.0f * expf(-rs * (1.0f / 1600)) + 3e-6f * expf(-rs * (1.0f / 20000));
+    }
+    case GM_IRREGULAR: {                   /* patchy, thick, no centre to speak of */
+        float c = clump_strength(x, z);
+        float disc = 0.003f * expf(-(r - 20000) * (1.0f / 8000) - fabsf(y) * (1.0f / 1500)) * (0.25f + 2.2f * c);
+        if (r > 40000) disc *= expf(-(r - 40000) * (1.0f / 2500));
+        return disc + 0.2f * expf(-rs * (1.0f / 2500)) + 2e-6f * expf(-rs * (1.0f / 20000));
+    }
+    case GM_RING: {                        /* a core, a gap, a bright ring */
+        float d = (r - ring_r0) * (1.0f / 4000);
+        float ring = 0.012f * expf(-d * d - fabsf(y) * (1.0f / 600));
+        float thin = 0.0003f * expf(-r * (1.0f / 20000) - fabsf(y) * (1.0f / 700));
+        return ring + thin + 1.5f * expf(-rs * (1.0f / 1100)) + 3e-6f * expf(-rs * (1.0f / 20000));
+    }
+    default: break;
+    }
     /* the disc term is the sum exp(-(r-26000)/9000 - |y|/700) folded into one exp */
     float disc = 0.004f * expf(-(r - 26000) * (1.0f / 9000) - fabsf(y) * (1.0f / 700)) * arm_factor(xd, zd, r);
     if (r > 45000) disc *= expf(-(r - 45000) * (1.0f / 2500));
     float bulge = rs < 40000 ? 1.5f * expf(-rs * (1.0f / 1100)) : 0;
     float halo = 3e-6f * expf(-rs * (1.0f / 20000));
+    if (cur_morph == GM_BARRED) {          /* a long bar of old stars through the middle */
+        float al = x * bar_c + z * bar_s, pe = -x * bar_s + z * bar_c;
+        float q = al * al / (bar_len * bar_len) + pe * pe * (1.0f / (1400.0f * 1400.0f));
+        if (q < 12) bulge += 0.25f * expf(-q - fabsf(y) * (1.0f / 500));
+    }
     return disc + bulge + halo;
 }
 
@@ -96,6 +167,17 @@ const char *galaxy_region(double x, double y, double z) {
     if (rs < 7000) return "Central bulge";
     if (fabs(y) > 4000 || r > 52000) return r > 52000 ? "Intergalactic void" : "Galactic halo";
     if (r > 44000) return "Outer rim";
+    switch (cur_morph) {
+    case GM_ELLIPTICAL: return rs < 15000 ? "Inner envelope" : "Outer envelope";
+    case GM_LENTICULAR: return "Smooth disc";
+    case GM_IRREGULAR: return arm_strength(x, z, NULL) > 0.35f ? "Starburst knot" : "Diffuse field";
+    case GM_RING: return arm_strength(x, z, NULL) > 0.45f ? "The great ring" : r < ring_r0 ? "Inner gap" : "Beyond the ring";
+    case GM_BARRED: {
+        float al = (float)(x * bar_c + z * bar_s), pe = (float)(-x * bar_s + z * bar_c);
+        if (fabsf(al) < bar_len && fabsf(pe) < 2500) return "Central bar";
+        break;
+    }
+    }
     int idx;
     float a = arm_strength(x, z, &idx);
     if (a > 0.45f) snprintf(region_buf, sizeof region_buf, "%s Arm", arm_names[idx]);
@@ -248,7 +330,7 @@ static void star_core(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx, rn
     float arm = rr > 3000 ? arm_strength(s->x, s->z, NULL) : 0;
     float m = imf(&r);
     float age;
-    if (rs < 6000 || fabsf(fy) > 3000) age = rng_range(&r, 7.0f, 12.5f);          /* old bulge / halo */
+    if (rs < 6000 || fabsf(fy) > 3000 || cur_morph == GM_ELLIPTICAL || (cur_morph == GM_LENTICULAR && rng_f(&r) < 0.9f)) age = rng_range(&r, 7.0f, 12.5f);          /* old bulge / halo */
     else if (rng_f(&r) < 0.3f * arm) age = 0.002f + 0.25f * rng_f(&r) * rng_f(&r);   /* young arm stars */
     else age = rng_range(&r, 0.05f, 12.0f);
     s->age = age;
@@ -346,21 +428,10 @@ float var_dlog(int var, float t) {
 
 /* ---------------- the universe ---------------- */
 /* Galaxies sit one to a cell of a 16x16x16 grid of 1.15 Mly cells, in cells
- * picked by a scrambling of the galaxy's number, at a random spot inside the
- * middle 80% of the cell. So the spread is even and random-looking, with no
- * clumping toward home, and no two galaxies are ever closer than ~230 kly
+ * chosen to trace the supercluster's shape (see sc_enter), at a random spot
+ * inside the middle 80% of the cell. No two galaxies are ever closer than ~230 kly
  * (their discs are 100 kly across). Galaxy 0, home, is at the centre. */
 #define GCELL 1.15e6
-static uint32_t cell_perm(uint32_t i, uint64_t key) {   /* a shuffle of 0..4095 */
-    uint32_t l = i >> 6, r = i & 63;
-    for (int k = 0; k < 4; k++) {
-        uint32_t t = r;
-        r = l ^ (uint32_t)(mix64(key + (uint64_t)k * 0x9E37ull + r) & 63);
-        l = t;
-    }
-    return (l << 6) | r;
-}
-
 int16_t sc_x, sc_y, sc_z;
 uint32_t sc_seed;
 
@@ -391,20 +462,102 @@ void sc_center(int x, int y, int z, double o[3]) {
 
 uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)sc_seed << 12) + (uint64_t)i) : sc_seed; }
 
+int sc_morph(int x, int y, int z) {
+    return (int)(mix64((uint64_t)sc_seed_of(x, y, z) * 0x2545F4914F6CDD1Dull + 0x5C) % SM__N);
+}
+const char *sc_morph_name(int m) {
+    static const char *const N[] = { "Cloud", "Wall", "Filament", "Knots" };
+    return m >= 0 && m < SM__N ? N[m] : "";
+}
+
+/* Galaxies take the cells of the grid in order of how well each fits the
+ * supercluster's shape (with some randomness), so a few hundred galaxies
+ * trace a wall, a filament, a cloud or a handful of knots. Home's cell
+ * (the centre) is always on the shape and always galaxy 0's. */
+static float shape_dist(int m, const float *c, const float *P) {
+    switch (m) {
+    case SM_WALL: {                          /* a thick sheet through the middle */
+        float d = c[0] * P[0] + c[1] * P[1] + c[2] * P[2];
+        return fabsf(d) * 1.6f + sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) * 0.12f;
+    }
+    case SM_FILAMENT: {                      /* a long, gently bending thread */
+        float t = c[0] * P[0] + c[1] * P[1] + c[2] * P[2];
+        float bx = P[3] * sinf(t * 0.35f) * 2.5f, bz = P[5] * sinf(t * 0.27f + 1) * 2.5f;
+        float ex = c[0] - t * P[0] - bx, ey = c[1] - t * P[1], ez = c[2] - t * P[2] - bz;
+        return sqrtf(ex * ex + ey * ey + ez * ez) * 1.3f + fabsf(t) * 0.08f;
+    }
+    case SM_KNOTS: {                         /* a few dense groups */
+        float best = 1e9f;
+        for (int k = 0; k < 5; k++) {
+            const float *n = P + 6 + k * 4;
+            float dx = c[0] - n[0], dy = c[1] - n[1], dz = c[2] - n[2];
+            float d = sqrtf(dx * dx + dy * dy + dz * dz) / n[3];
+            if (d < best) best = d;
+        }
+        return best;
+    }
+    default: {                               /* a rounded cloud, squashed a little */
+        float dx = c[0] / P[0], dy = c[1] / P[1], dz = c[2] / P[2];
+        return sqrtf(dx * dx + dy * dy + dz * dz);
+    }
+    }
+}
+
 void sc_enter(int x, int y, int z) {
     sc_x = (int16_t)x; sc_y = (int16_t)y; sc_z = (int16_t)z;
     sc_seed = sc_seed_of(x, y, z);
     uint64_t key = mix64(sc_seed * 104729ull + 77);
     const uint32_t home = (8u << 8) | (8u << 4) | 8u;            /* cell (0,0,0) */
+    int m = sc_morph(x, y, z);
+    float P[26];
+    rng_t pr = { mix64(key + 0x5AA9E) };
+    {
+        float a = rng_normal(&pr), b = rng_normal(&pr), c = rng_normal(&pr), l = sqrtf(a * a + b * b + c * c) + 1e-6f;
+        P[0] = a / l; P[1] = b / l; P[2] = c / l;
+        if (m == SM_FILAMENT) { P[1] *= 0.4f; l = sqrtf(P[0] * P[0] + P[1] * P[1] + P[2] * P[2]); P[0] /= l; P[1] /= l; P[2] /= l; }
+        P[3] = rng_range(&pr, -1, 1); P[4] = 0; P[5] = rng_range(&pr, -1, 1);
+        if (m == SM_CLOUD) { P[0] = rng_range(&pr, 0.7f, 1.2f); P[1] = rng_range(&pr, 0.45f, 0.9f); P[2] = rng_range(&pr, 0.7f, 1.2f); }
+        for (int k = 0; k < 5; k++) {
+            float *n = P + 6 + k * 4;
+            if (k == 0) { n[0] = n[1] = n[2] = 0; }
+            else { n[0] = rng_range(&pr, -6, 6); n[1] = rng_range(&pr, -3, 3); n[2] = rng_range(&pr, -6, 6); }
+            n[3] = rng_range(&pr, 0.6f, 1.3f);
+        }
+    }
+    /* rank the cells: lower is better; ties broken by noise */
+    static uint16_t order[4096];
+    static float score[4096];
+    for (uint32_t c = 0; c < 4096; c++) {
+        float v[3] = { (float)((int)(c >> 8) - 8), (float)((int)((c >> 4) & 15) - 8), (float)((int)(c & 15) - 8) };
+        rng_t r = { mix64(key ^ ((uint64_t)c << 24) ^ 0x51) };
+        score[c] = c == home ? -1 : shape_dist(m, v, P) * expf(rng_normal(&r) * 0.3f) + rng_f(&r) * 0.6f;
+        order[c] = (uint16_t)c;
+    }
+    /* a shell sort by score */
+    for (int gap = 1093; gap > 0; gap /= 3) {
+        for (int i = gap; i < 4096; i++) {
+            uint16_t t = order[i];
+            float ts = score[t];
+            int j = i;
+            while (j >= gap && score[order[j - gap]] > ts) { order[j] = order[j - gap]; j -= gap; }
+            order[j] = t;
+        }
+    }
+    /* the best cells go to the galaxies in a shuffled order, so galaxy numbers say nothing about place */
     gals[0].x = gals[0].y = gals[0].z = 0;
     for (int i = 1; i < ngal; i++) {
-        uint32_t c = cell_perm((uint32_t)i, key);
-        if (c == home) c = cell_perm(0, key);                     /* galaxy 0 took the home cell */
+        uint32_t c = order[i];
         rng_t r = { mix64(key ^ ((uint64_t)i << 20)) };
         int cx = (int)(c >> 8) - 8, cy = (int)((c >> 4) & 15) - 8, cz = (int)(c & 15) - 8;
         gals[i].x = (int16_t)((cx + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
         gals[i].y = (int16_t)((cy + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
         gals[i].z = (int16_t)((cz + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
+    }
+    /* shuffle positions among galaxies 1.. (a Fisher-Yates from the key) */
+    rng_t sh = { mix64(key + 0x5B0FF1E) };
+    for (int i = ngal - 1; i > 1; i--) {
+        int j = 1 + (int)(rng_u32(&sh) % (uint32_t)i);
+        galaxy_t t = gals[i]; gals[i] = gals[j]; gals[j] = t;
     }
 }
 
@@ -418,8 +571,13 @@ void universe_init(uint32_t useed, int count) {
 
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) {
     float warm = (float)(mix64(gal_seed(i) * 3ull + 11) & 1023) / 1023.0f;
+    int m = gal_morph(i);
+    if (m == GM_ELLIPTICAL || m == GM_LENTICULAR) warm = 0.7f + 0.3f * warm;     /* old, red light */
+    else if (m == GM_IRREGULAR) warm *= 0.3f;                                     /* young, blue */
     *r = (uint8_t)(200 + 55 * warm); *g = (uint8_t)(200 + 20 * warm); *b = (uint8_t)(255 - 70 * warm);
 }
+
+int gal_morph(int i) { return gal_morph_seed(gal_seed(i)); }
 
 void galaxy_enter(int i) {
     cur_gal = i;
@@ -436,12 +594,55 @@ void galaxy_init(uint32_t seed) {
     arm_rot = rng_f(&r) * 2 * M_PI;
     arm_k = (float)pitch_k; arm_r0 = (float)arm_rot;
     for (int i = 0; i < 4; i++) make_name(mix64(seed + 100 + i), arm_names[i], 11);
+    cur_morph = gal_morph_seed(seed);
+    {   /* shape details, from their own stream */
+        rng_t m = { mix64(seed * 6151ull + 3) };
+        float ba = rng_f(&m) * 6.2831853f;
+        bar_c = cosf(ba); bar_s = sinf(ba); bar_len = rng_range(&m, 6000, 11000);
+        ring_r0 = rng_range(&m, 18000, 32000);
+        ell_q = rng_range(&m, 0.45f, 1.0f);
+        for (int k = 0; k < NCLUMP; k++) {
+            float rr = 20000 * sqrtf(rng_f(&m)), th = rng_f(&m) * 6.2831853f;
+            clump[k][0] = rr * cosf(th) * 1.3f; clump[k][1] = rr * sinf(th) * 0.8f;
+            clump[k][2] = rng_range(&m, 2000, 6000); clump[k][3] = rng_range(&m, 0.4f, 1.2f);
+        }
+        if (cur_morph == GM_BARRED) { n_arms = 2; arm_r0 = ba; }   /* the arms leave from the bar's ends */
+    }
 
     int i = 0;
     while (i < NBG) {
         double x, y, z;
         float cr, cg, cb;
-        if (rng_f(&r) < 0.17f) {                 /* bulge: old, warm light */
+        if (cur_morph == GM_ELLIPTICAL) {         /* an old ellipsoid */
+            double rr = -2600.0 * log((rng_f(&r) + 1e-6) * (rng_f(&r) + 1e-6));
+            if (rr > 60000) continue;
+            float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
+            x = rr * st * cosf(ph); y = rr * ct * ell_q; z = rr * st * sinf(ph);
+            cr = 255; cg = rng_range(&r, 180, 215); cb = rng_range(&r, 120, 165);
+            goto put;
+        }
+        if (cur_morph == GM_IRREGULAR && rng_f(&r) < 0.75f) {   /* knots of young stars */
+            int k = (int)(rng_u32(&r) % NCLUMP);
+            x = clump[k][0] + rng_normal(&r) * clump[k][2]; z = clump[k][1] + rng_normal(&r) * clump[k][2];
+            y = rng_normal(&r) * 900;
+            if (rng_f(&r) < 0.12f) { cr = 255; cg = 100; cb = 170; }
+            else { cr = rng_range(&r, 150, 220); cg = rng_range(&r, 190, 230); cb = 255; }
+            goto put;
+        }
+        if (cur_morph == GM_RING && rng_f(&r) < 0.7f) {        /* the ring */
+            double rr = ring_r0 + rng_normal(&r) * 2800, th = rng_f(&r) * 2 * M_PI;
+            x = rr * cos(th); z = rr * sin(th); y = rng_normal(&r) * 400;
+            if (rng_f(&r) < 0.1f) { cr = 255; cg = 110; cb = 160; }
+            else { cr = rng_range(&r, 150, 210); cg = rng_range(&r, 190, 225); cb = 255; }
+            goto put;
+        }
+        if (cur_morph == GM_BARRED && rng_f(&r) < 0.12f) {     /* the bar */
+            float al = rng_normal(&r) * bar_len * 0.55f, pe = rng_normal(&r) * 1100;
+            x = al * bar_c - pe * bar_s; z = al * bar_s + pe * bar_c; y = rng_normal(&r) * 500;
+            cr = 255; cg = rng_range(&r, 195, 220); cb = rng_range(&r, 140, 170);
+            goto put;
+        }
+        if (rng_f(&r) < (cur_morph == GM_LENTICULAR ? 0.4f : 0.17f)) {                 /* bulge: old, warm light */
             x = rng_normal(&r) * 1900; z = rng_normal(&r) * 1900; y = rng_normal(&r) * 1200;
             cr = 255; cg = rng_range(&r, 185, 215); cb = rng_range(&r, 120, 160);
         } else {                                 /* disc */
@@ -455,13 +656,16 @@ void galaxy_init(uint32_t seed) {
             float a = arm_strength(x, z, NULL);
             double w = smooth(3000, 9000, rr);
             double af = (1 - w) + w * (0.3 + 1.4 * a);
+            if (cur_morph == GM_LENTICULAR) af = 1.7;       /* smooth: no arms */
             if (rng_f(&r) * 1.7f > af) continue;
             float t = (float)(a * w);
+            if (cur_morph == GM_LENTICULAR) { t = 0; y *= 1.3; }
             if (t > 0.6f && rng_f(&r) < 0.05f) { cr = 255; cg = 110; cb = 150; }   /* glowing nebula */
             else {
                 cr = 255 - 105 * t; cg = 225 - 40 * t; cb = 190 + 65 * t;
             }
         }
+    put:
         bg_pts[i].x = (int16_t)(x / 2);
         bg_pts[i].y = (int16_t)(y / 2);
         bg_pts[i].z = (int16_t)(z / 2);

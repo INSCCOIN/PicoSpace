@@ -96,6 +96,18 @@ void sc_enter(int x, int y, int z);                  /* regenerates its galaxies
 const char *sc_name(int x, int y, int z);            /* your name for it, or "Unnamed" (store.c) */
 void galaxy_enter(int i);
 
+/* galaxy shapes */
+enum { GM_SPIRAL, GM_BARRED, GM_ELLIPTICAL, GM_LENTICULAR, GM_IRREGULAR, GM_RING, GM__N };
+int  gal_morph_seed(uint32_t seed);
+int  gal_morph(int i);                               /* of galaxy i in this supercluster */
+const char *morph_name(int m);
+extern int cur_morph;                                /* of the galaxy you are in */
+
+/* supercluster shapes */
+enum { SM_CLOUD, SM_WALL, SM_FILAMENT, SM_KNOTS, SM__N };
+int  sc_morph(int x, int y, int z);
+const char *sc_morph_name(int m);
+
 static inline double gal_x(int i) { return gals[i].x * GAL_UNIT; }
 static inline double gal_y(int i) { return gals[i].y * GAL_UNIT; }
 static inline double gal_z(int i) { return gals[i].z * GAL_UNIT; }

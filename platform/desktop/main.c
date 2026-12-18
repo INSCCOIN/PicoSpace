@@ -256,6 +256,10 @@ static void run_script(char *s) {
             mbtn |= 1;
             for (int i = 0; i < 10; i++) { mdx += dx / 10; mdy += dy / 10; mx += dx / 10; my += dy / 10; run_ms(33); }
             mbtn &= ~1;
+        } else if (!strncmp(tok, "gal:", 4)) { universe_jump(atoi(tok + 4)); run_ms(33);
+        } else if (!strcmp(tok, "listgal")) {
+            for (int i = 0; i < ngal && i < 64; i++) printf("%d:%s ", i, morph_name(gal_morph(i)));
+            printf("\n");
         } else if (!strcmp(tok, "menu")) { app_main_menu(); run_ms(33);
         } else if (!strncmp(tok, "shot:", 5)) { save_png(tok + 5, last_fb); printf("saved %s\n", tok + 5); }
         else fprintf(stderr, "unknown step %s\n", tok);
@@ -265,7 +269,7 @@ static void run_script(char *s) {
 /* print what the generator produces around the starting point */
 static void stats(uint32_t seed) {
     if (!seed) seed = 1;
-    static const char *pt[] = { "dwarf", "barren", "desert", "terran", "ocean", "ice", "lava", "venus",
+    static const char *pt[] = { "dwarf", "barren", "desert", "terran", "ocean", "ice", "lava", "venus", "carbon", "iron", "volcanic",
                                 "icegiant", "gasgiant", "hotjup" };
     galaxy_init(seed);
     int nstar = 0, kinds[6] = { 0 }, cls[128] = { 0 }, ptype[PT__N] = { 0 }, nplan = 0, life = 0, cx = 0, bin = 0;
