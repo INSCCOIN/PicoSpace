@@ -460,7 +460,8 @@ void sc_center(int x, int y, int z, double o[3]) {
     o[0] = x * SC_CELL + j[0]; o[1] = y * SC_CELL + j[1]; o[2] = z * SC_CELL + j[2];
 }
 
-uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)sc_seed << 12) + (uint64_t)i) : sc_seed; }
+uint32_t gal_seed_sc(uint32_t scs, int i) { return i ? (uint32_t)mix64(((uint64_t)scs << 12) + (uint64_t)i) : scs; }
+uint32_t gal_seed(int i) { return gal_seed_sc(sc_seed, i); }
 
 int sc_morph(int x, int y, int z) {
     return (int)(mix64((uint64_t)sc_seed_of(x, y, z) * 0x2545F4914F6CDD1Dull + 0x5C) % SM__N);
@@ -506,7 +507,11 @@ static float shape_dist(int m, const float *c, const float *P) {
 void sc_enter(int x, int y, int z) {
     sc_x = (int16_t)x; sc_y = (int16_t)y; sc_z = (int16_t)z;
     sc_seed = sc_seed_of(x, y, z);
-    uint64_t key = mix64(sc_seed * 104729ull + 77);
+    sc_layout(x, y, z, gals, ngal);
+}
+
+void sc_layout(int x, int y, int z, galaxy_t *gals, int ngal) {
+    uint64_t key = mix64(sc_seed_of(x, y, z) * 104729ull + 77);
     const uint32_t home = (8u << 8) | (8u << 4) | 8u;            /* cell (0,0,0) */
     int m = sc_morph(x, y, z);
     float P[26];
@@ -569,9 +574,11 @@ void universe_init(uint32_t useed, int count) {
 }
 
 
-void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) {
-    float warm = (float)(mix64(gal_seed(i) * 3ull + 11) & 1023) / 1023.0f;
-    int m = gal_morph(i);
+void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) { gal_color_seed(gal_seed(i), r, g, b); }
+
+void gal_color_seed(uint32_t seed, uint8_t *r, uint8_t *g, uint8_t *b) {
+    float warm = (float)(mix64(seed * 3ull + 11) & 1023) / 1023.0f;
+    int m = gal_morph_seed(seed);
     if (m == GM_ELLIPTICAL || m == GM_LENTICULAR) warm = 0.7f + 0.3f * warm;     /* old, red light */
     else if (m == GM_IRREGULAR) warm *= 0.3f;                                     /* young, blue */
     *r = (uint8_t)(200 + 55 * warm); *g = (uint8_t)(200 + 20 * warm); *b = (uint8_t)(255 - 70 * warm);

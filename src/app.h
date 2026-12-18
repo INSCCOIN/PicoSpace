@@ -80,6 +80,18 @@ typedef struct {
     int16_t scx, scy, scz;         /* the discovery's supercluster */
     char name[24];
 } entry_t;                         /* a discovery (body 0 star) or a user's name */
+typedef struct {                   /* a galaxy or supercluster you have passed */
+    uint32_t useed, gseed;         /* gseed 0: the supercluster itself */
+    int16_t scx, scy, scz, gal;
+} place_t;
+#define MAX_PLACES 2000
+extern place_t places[MAX_PLACES];
+extern int nplaces;
+void place_pass(int gal);          /* -1: the supercluster you are in */
+void place_go(int i);
+void place_del(int i);
+const char *place_name(const place_t *p);
+const char *place_kind(const place_t *p);
 #define MAX_BM   64
 #define MAX_LOG  100
 extern bookmark_t bms[MAX_BM];

@@ -392,6 +392,84 @@ void log_go(int i) {
     space_place_near(&A.target);
 }
 
+/* ---------------- places: galaxies and superclusters passed ---------------- */
+place_t places[MAX_PLACES];
+int nplaces;
+
+static int place_find(uint32_t useed, int x, int y, int z, int gal) {
+    for (int i = nplaces - 1; i >= 0; i--) {
+        place_t *p = &places[i];
+        if (p->useed == useed && p->scx == x && p->scy == y && p->scz == z && p->gal == gal) return i;
+    }
+    return -1;
+}
+
+static void place_line(char *l) {
+    unsigned u, g; int x, y, z, gal;
+    if (nplaces >= MAX_PLACES || sscanf(l, "%u %d %d %d %d %u", &u, &x, &y, &z, &gal, &g) != 6) return;
+    if (place_find(u, x, y, z, gal) >= 0) return;
+    place_t *p = &places[nplaces++];
+    p->useed = u; p->gseed = g; p->scx = (int16_t)x; p->scy = (int16_t)y; p->scz = (int16_t)z; p->gal = (int16_t)gal;
+}
+
+static void place_write(void *f, const place_t *p) {
+    char b[80];
+    snprintf(b, sizeof b, "%u %d %d %d %d %u\n", (unsigned)p->useed, p->scx, p->scy, p->scz, p->gal, (unsigned)p->gseed);
+    write_str(f, b);
+}
+
+void place_pass(int gal) {
+    static uint32_t last_u[2]; static int last_x[2] = { 1 << 30, 1 << 30 }, last_y[2], last_z[2], last_g[2];
+    int c = gal >= 0;                          /* galaxies and superclusters each remember the last one */
+    if (last_u[c] == universe_seed && last_x[c] == sc_x && last_y[c] == sc_y && last_z[c] == sc_z && last_g[c] == gal) return;
+    last_u[c] = universe_seed; last_x[c] = sc_x; last_y[c] = sc_y; last_z[c] = sc_z; last_g[c] = gal;
+    if (place_find(universe_seed, sc_x, sc_y, sc_z, gal) >= 0) return;
+    if (nplaces >= MAX_PLACES) { memmove(places, places + 1, sizeof places[0] * (MAX_PLACES - 1)); nplaces--; }
+    place_t *p = &places[nplaces++];
+    p->useed = universe_seed; p->scx = sc_x; p->scy = sc_y; p->scz = sc_z; p->gal = (int16_t)gal;
+    p->gseed = gal >= 0 ? gal_seed(gal) : 0;
+    void *f = plat_fopen("places.txt", 2);
+    if (f) { place_write(f, p); plat_fclose(f); }
+    if (A.cam.speed > 0) {
+        if (gal >= 0) toast("Logged: the %s galaxy (%s)", gal_name(gal), morph_name(gal_morph(gal)));
+        else toast("Logged: the %s supercluster", sc_name(sc_x, sc_y, sc_z));
+    }
+}
+
+const char *place_name(const place_t *p) {
+    static char b[48];
+    if (p->useed != universe_seed) snprintf(b, sizeof b, "%s (seed %u)", p->gal >= 0 ? "A galaxy" : "A supercluster", (unsigned)p->useed);
+    else if (p->gal < 0) snprintf(b, sizeof b, "%s supercluster", sc_name(p->scx, p->scy, p->scz));
+    else snprintf(b, sizeof b, "%s galaxy", gal_name_seed(p->gseed));
+    return b;
+}
+
+const char *place_kind(const place_t *p) {
+    if (p->useed != universe_seed) return "";
+    if (p->gal < 0) return sc_morph_name(sc_morph(p->scx, p->scy, p->scz));
+    return morph_name(gal_morph_seed(p->gseed));
+}
+
+void place_go(int i) {
+    place_t *p = &places[i];
+    if (p->useed != universe_seed) universe_init(p->useed, S.ngal);
+    if (p->gal < 0) { sc_jump(p->scx, p->scy, p->scz); app_set_view(V_SPACE); return; }
+    if (p->gal >= ngal) { toast("That galaxy is beyond the galaxy count setting"); return; }
+    if (p->scx != sc_x || p->scy != sc_y || p->scz != sc_z) { sc_enter(p->scx, p->scy, p->scz); cur_gal = -1; }
+    universe_jump(p->gal);
+    app_set_view(V_SPACE);
+}
+
+void place_del(int i) {
+    if (i < 0 || i >= nplaces) return;
+    memmove(&places[i], &places[i + 1], sizeof places[0] * (nplaces - i - 1));
+    nplaces--;
+    void *f = plat_fopen("places.txt", 1);
+    if (!f) { toast("Could not save: removed until you quit"); return; }
+    for (int k = 0; k < nplaces; k++) place_write(f, &places[k]);
+    toast(plat_fclose(f) ? "Place deleted" : "Could not update places.txt");
+}
+
 /* ---------------- bookmarks ---------------- */
 static void bm_line(char *l) {
     bookmark_t b;
@@ -493,6 +571,7 @@ void store_load(void) {
     read_lines("names.txt", name_line);
     read_lines("bookmarks.txt", bm_line);
     read_lines("log.txt", log_line);
+    read_lines("places.txt", place_line);
 }
 
 /* ---------------- screenshots ---------------- */

@@ -24,6 +24,8 @@ More screenshots of every view are in **[Demo.md](Demo.md)**.
 - Superclusters are clouds, walls, filaments or knots. Their shape shows best with fewer galaxies; at 4096 every cell of the grid is full.
 - Nebulae: emission nebulae in six colours (shaped as clouds, pillars or bubbles), planetary nebulae (round, ring or bipolar), reflection nebulae, supernova remnants and dark clouds.
 - Planets: carbon, iron and volcanic worlds join the others. Gas giants, ice giants, oceans, deserts and alien plant life each come in several colour schemes.
+- Flying between galaxies and superclusters is seamless: a galaxy's stars give way to its distant glow between 60 and 110 kly from its core, and a supercluster's galaxies give way to one cloud between 12 and 30 Mly, so crossing from one to the next shows no jump.
+- The journal's Places tab lists every galaxy and supercluster you have passed, with its type; ENTER flies you back.
 - On the galaxy map, the range rings reach the edges of the screen at every zoom.
 
 ## What is simulated
@@ -114,6 +116,7 @@ PicoSpace keeps its files in a `data` folder beside the program, created on firs
 | `resume.txt` | Where you were, for Continue on the title menu (written on Save and quit) |
 | `bookmarks.txt` | One bookmark a line: `S x y z` (supercluster), universe seed, galaxy, position, name |
 | `names.txt` | Your names for stars, planets, galaxies and superclusters |
+| `places.txt` | Every galaxy (passed within 250 kly) and supercluster you have flown through, for the journal's Places tab |
 | `log.txt` | Every system you have entered, with its star, planets and any life found (lines from outside the home supercluster start with `S x y z`) |
 | `shot_NNN.bmp` | F5 screenshots, at the window's resolution, 24-bit BMP |
 

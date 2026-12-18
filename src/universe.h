@@ -73,6 +73,8 @@ static inline double gal_z(int i);
 uint32_t gal_seed(int i);          /* its name and colour come from this */
 const char *gal_name(int i);       /* your name for it, or "Unnamed" (store.c) */
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b);
+void gal_color_seed(uint32_t seed, uint8_t *r, uint8_t *g, uint8_t *b);
+uint32_t gal_seed_sc(uint32_t sc_seed, int i);   /* galaxy i of the supercluster with that seed */
 extern galaxy_t gals[NGAL_MAX];
 extern int ngal;                   /* galaxies in this universe, 48..2048 */
 extern int cur_gal;
@@ -92,7 +94,8 @@ uint32_t sc_seed_of(int x, int y, int z);
 int sc_exists(int x, int y, int z);                  /* about a third of the cells are voids */
 void sc_center(int x, int y, int z, double out[3]);
 void sc_jitter(int x, int y, int z, float j[3]);      /* its offset from its cell centre, ly */   /* ly, in the universe frame */
-void sc_enter(int x, int y, int z);                  /* regenerates its galaxies; keeps cur_gal unset */
+void sc_enter(int x, int y, int z);
+void sc_layout(int x, int y, int z, galaxy_t *out, int n);   /* its galaxies' places, without entering it */                  /* regenerates its galaxies; keeps cur_gal unset */
 const char *sc_name(int x, int y, int z);            /* your name for it, or "Unnamed" (store.c) */
 void galaxy_enter(int i);
 

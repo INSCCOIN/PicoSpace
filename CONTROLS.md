@@ -40,7 +40,7 @@ corrections (turning, panning the map, zooming a system) are easy.
 | ESC | Game menu (pauses): Resume, Settings, Journal, Galaxy map, Save and main menu, Save and quit |
 | B | Bookmark this place (you can edit the name) |
 | N | Name the targeted star or galaxy; with nothing targeted, the galaxy you are in |
-| J | Journal: bookmarks and discoveries |
+| J | Journal: bookmarks, discoveries and places passed |
 | G | Galaxy map |
 | H | Help |
 
@@ -92,10 +92,10 @@ The bottom line shows your speed and the time to reach the target (ETA).
 
 | Key | Action |
 |---|---|
-| Left / Right (or TAB) | Bookmarks / Discoveries |
+| Left / Right (or TAB) | Bookmarks / Discoveries / Places (every galaxy and supercluster you have passed) |
 | Up / Down | Choose |
 | ENTER | Go there |
-| D | Delete the selected bookmark or discovery (it can then be discovered again) |
+| D | Delete the selected bookmark, discovery or place (it can then be logged again) |
 | ESC / J | Back to free flight |
 
 ## Typing a name

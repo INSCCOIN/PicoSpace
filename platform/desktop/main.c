@@ -5,6 +5,7 @@
  *   picospace --seed N --script "wait:500 hold:w:1500 key:tab shot:out.png"
  * Script steps: wait:MS  key:NAME  hold:NAME:MS  shot:FILE.png
  * Key names: up down left right enter esc tab space f1, or one character. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,6 +258,21 @@ static void run_script(char *s) {
             for (int i = 0; i < 10; i++) { mdx += dx / 10; mdy += dy / 10; mx += dx / 10; my += dy / 10; run_ms(33); }
             mbtn &= ~1;
         } else if (!strncmp(tok, "gal:", 4)) { universe_jump(atoi(tok + 4)); run_ms(33);
+        } else if (!strncmp(tok, "near:", 5)) {          /* near:G,D  D ly from galaxy G, facing it */
+            int g = 0; double d = 0;
+            sscanf(tok + 5, "%d,%lf", &g, &d);
+            double v[3] = { gal_x(g) - gal_x(cur_gal), gal_y(g) - gal_y(cur_gal), gal_z(g) - gal_z(cur_gal) };
+            double l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            for (int k = 0; k < 3; k++) v[k] /= l;
+            A.cam.px = v[0] * (l - d); A.cam.py = v[1] * (l - d); A.cam.pz = v[2] * (l - d);
+            A.cam.fw[0] = (float)v[0]; A.cam.fw[1] = (float)v[1]; A.cam.fw[2] = (float)v[2];
+            float up[3] = { 0, 1, 0 }, *f = A.cam.fw, *r = A.cam.rt, *u = A.cam.up;
+            r[0] = f[1] * up[2] - f[2] * up[1]; r[1] = f[2] * up[0] - f[0] * up[2]; r[2] = f[0] * up[1] - f[1] * up[0];
+            float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+            for (int k = 0; k < 3; k++) r[k] /= rl;
+            u[0] = r[1] * f[2] - r[2] * f[1]; u[1] = r[2] * f[0] - r[0] * f[2]; u[2] = r[0] * f[1] - r[1] * f[0];
+            A.cam.speed = 0;
+            run_ms(33);
         } else if (!strcmp(tok, "listgal")) {
             for (int i = 0; i < ngal && i < 64; i++) printf("%d:%s ", i, morph_name(gal_morph(i)));
             printf("\n");

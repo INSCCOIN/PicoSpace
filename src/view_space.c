@@ -22,7 +22,18 @@ static int hz_w = 80;
 #define NEAR_US    4000                  /* time per frame for new nearby sectors */
 #define FAR_US     2500                  /* ...and for the bright distant stars */
 #define MAX_SPEED  2.0e7                 /* ly/s, enough to cross to other superclusters */
-#define GAL_ENTER  80000.0               /* ly from another galaxy's centre: you are in it */
+#define GAL_ENTER  110000.0              /* ly from another galaxy's centre: you are in it */
+/* Seamless crossings: a galaxy's own stars fade out between 60 and 110 kly from
+ * its core while its distant glow fades in, so handing over to the next galaxy
+ * (at 110 kly from it) changes nothing on screen. Superclusters do the same
+ * between 12 and 30 Mly from their centre: their galaxies give way to one cloud. */
+static inline float sstep(float a, float b, float x) {
+    float t = (x - a) / (b - a);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return t * t * (3 - 2 * t);
+}
+static inline float gal_glow_w(float d) { return sstep(60000.0f, 110000.0f, d); }   /* 0 inside, 1 far */
+static inline float sc_ind_w(float d) { return 1 - sstep(12.0e6f, 30.0e6f, d); }   /* 1 inside, 0 far */
 
 typedef struct {
     float x, y, z;                       /* relative to the list's origin */
@@ -381,13 +392,17 @@ static void sc_check(void) {
     toast("Entering the %s supercluster", n);
 }
 
+#define GAL_PASS 250000.0f                 /* ly: a galaxy this close counts as passed, for the journal */
 static void galaxy_check(void) {
     sc_check();
     gbase_update();
+    place_pass(-1);
+    if (A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz < (double)GAL_PASS * GAL_PASS) place_pass(cur_gal);
     for (int i = 0; i < ngal; i++) {
         if (i == cur_gal) continue;
         float f[3];
         gal_relf(i, f);
+        if (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] < GAL_PASS * GAL_PASS) place_pass(i);
         if (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] > (float)(GAL_ENTER * GAL_ENTER)) continue;
         double r[3];
         gal_rel(i, r);
@@ -599,6 +614,9 @@ HOT static void build_milky_way(void) {
     const float *R = A.cam.rt, *U = A.cam.up, *F = A.cam.fw;
     const float fo = FOCAL;
     ngrain = 0;
+    float cd = sqrtf(qx * qx + qy * qy + qz * qz);
+    float fade = (1 - gal_glow_w(cd)) * (1 + 2.0f * sstep(25000.0f, 100000.0f, cd));   /* far outside: a glow instead; brighter on the way, to match it */
+    if (fade < 0.004f) return;
     for (int i = 0; i < NBG; i++) {
         float x = bg_pts[i].x * 2.0f - qx;
         float y = bg_pts[i].y * 2.0f - qy;
@@ -610,7 +628,7 @@ HOT static void build_milky_way(void) {
         float sy = scr_h * 0.5f - (x * U[0] + y * U[1] + z * U[2]) * inv;
         if (sx < 0 || sx >= SCR_W || sy < 0 || sy >= SCR_H) continue;
         float d2 = x * x + y * y + z * z;
-        float w = 4.0e7f / (d2 + 1.0e8f);           /* softened inverse square */
+        float w = fade * 4.0e7f / (d2 + 1.0e8f);    /* softened inverse square */
         uint16_t c = bg_pts[i].col;
         int cr = (c >> 8) & 0xF8, cg = (c >> 3) & 0xFC, cb = (c << 3) & 0xF8;
         haze_add1(&mw_haze, (int)(sx * k), (int)(sy * k), (int)(cr * w), (int)(cg * w), (int)(cb * w));
@@ -640,6 +658,7 @@ static void haze_blob(float sx, float sy, float rad, float v, int r, int g, int 
 }
 
 /* Nebulae and the other galaxies as glows in the haze */
+static float sc_wn = 1;                          /* how much our supercluster shows as galaxies */
 static void build_nebulae(void) {
     float fo = FOCAL;
     gbase_update();                                  /* the galaxy may have changed in galaxy_check */
@@ -709,6 +728,7 @@ static void build_nebulae(void) {
     {   /* other superclusters: faint glowing clouds; their places are worked out once per supercluster */
         static int16_t nc[342][3];                   /* offsets from ours, in 10,000 ly */
         static uint8_t nhue[342];
+        static int8_t ncell[342][3];
         static uint32_t nkey = 0;
         if (nkey != sc_seed + 1) {
             nkey = sc_seed + 1;
@@ -717,6 +737,7 @@ static void build_nebulae(void) {
             int n = 0;
             for (int x = -3; x <= 3; x++) for (int y = -3; y <= 3; y++) for (int z = -3; z <= 3; z++) {
                 if (!x && !y && !z) continue;
+                ncell[n][0] = (int8_t)x; ncell[n][1] = (int8_t)y; ncell[n][2] = (int8_t)z;
                 if (!sc_exists(sc_x + x, sc_y + y, sc_z + z)) { nc[n][0] = INT16_MIN; nhue[n++] = 0; continue; }
                 sc_center(sc_x + x, sc_y + y, sc_z + z, c);
                 for (int k = 0; k < 3; k++) nc[n][k] = (int16_t)((c[k] - c0[k]) / 1e4);
@@ -724,25 +745,64 @@ static void build_nebulae(void) {
             }
         }
         const float k = 1e4f / (float)GAL_UNIT;
-        for (int i = 0; i < 342; i++) {
-            if (nc[i][0] == INT16_MIN) continue;            /* a void */
+        int nbi = -1;
+        float nbd = 3.5e7f;
+        for (int i = -1; i < 342; i++) {
+            float ox, oy, oz;
+            uint8_t hue;
+            if (i < 0) { ox = oy = oz = 0; hue = (uint8_t)sc_seed; }             /* ours, seen from far out */
+            else {
+                if (nc[i][0] == INT16_MIN) continue;        /* a void */
+                ox = nc[i][0] * k; oy = nc[i][1] * k; oz = nc[i][2] * k; hue = nhue[i];
+            }
+            float rx = (ox - gbase[0]) * (float)GAL_UNIT, ry = (oy - gbase[1]) * (float)GAL_UNIT, rz = (oz - gbase[2]) * (float)GAL_UNIT;
+            float dc = sqrtf(rx * rx + ry * ry + rz * rz);
+            if (i >= 0 && dc < nbd) { nbd = dc; nbi = i; }
+            float wc = 1 - sc_ind_w(dc);                    /* close by, its galaxies are drawn instead */
+            if (wc < 0.01f) continue;
             float sx, sy, dep;
-            if (!project((nc[i][0] * k - gbase[0]) * (float)GAL_UNIT, (nc[i][1] * k - gbase[1]) * (float)GAL_UNIT,
-                         (nc[i][2] * k - gbase[2]) * (float)GAL_UNIT, &sx, &sy, &dep)) continue;
+            if (!project(rx, ry, rz, &sx, &sy, &dep)) continue;
             float rad = fo * 7.0e6f / dep;
             if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
-            float t = nhue[i] / 255.0f;
-            haze_blob(sx, sy, rad, 0.22f, (int)(150 + 60 * t), (int)(130 + 30 * t), (int)(220 - 80 * t));
-            haze_blob(sx, sy, rad * 0.3f, 0.25f, 230, 210, 200);
+            float t = hue / 255.0f;
+            haze_blob(sx, sy, rad, 0.22f * wc, (int)(150 + 60 * t), (int)(130 + 30 * t), (int)(220 - 80 * t));
+            haze_blob(sx, sy, rad * 0.3f, 0.25f * wc, 230, 210, 200);
         }
+        /* the nearest other supercluster: its galaxies, as we come near enough to see them */
+        static galaxy_t ngx[NGAL_MAX];
+        static int nkx = 1 << 30, nky, nkz, nkn;
+        sc_wn = 0;
+        if (nbi >= 0) {
+            int x = sc_x + ncell[nbi][0], y = sc_y + ncell[nbi][1], z = sc_z + ncell[nbi][2];
+            if (x != nkx || y != nky || z != nkz || nkn != ngal) {
+                sc_layout(x, y, z, ngx, ngal);
+                nkx = x; nky = y; nkz = z; nkn = ngal;
+            }
+            float wi = sc_ind_w(nbd);
+            if (wi > 0.01f) {
+                uint32_t ns = sc_seed_of(x, y, z);
+                float ox = nc[nbi][0] * k - gbase[0], oy = nc[nbi][1] * k - gbase[1], oz = nc[nbi][2] * k - gbase[2];
+                for (int i = 0; i < ngal; i++) {
+                    float gx = (ox + ngx[i].x) * (float)GAL_UNIT, gy = (oy + ngx[i].y) * (float)GAL_UNIT, gz = (oz + ngx[i].z) * (float)GAL_UNIT;
+                    float sx, sy, dep;
+                    if (!project(gx, gy, gz, &sx, &sy, &dep)) continue;
+                    if (sx < -60 || sx > SCR_W + 60 || sy < -60 || sy > SCR_H + 60) continue;
+                    uint8_t gr, gg, gb;
+                    gal_color_seed(gal_seed_sc(ns, i), &gr, &gg, &gb);
+                    haze_blob(sx, sy, fo * 45000 * 0.4f / dep, 0.6f * wi, gr, gg, gb);
+                }
+            }
+        }
+        sc_wn = sc_ind_w(sqrtf(gbase[0] * gbase[0] + gbase[1] * gbase[1] + gbase[2] * gbase[2]) * (float)GAL_UNIT);
     }
     /* galaxies: a core and a tilted disc of blobs; ours too once we are far outside it */
-    double cd = sqrt(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz);
+    if (sc_wn < 0.01f) return;                       /* our supercluster is one cloud from here */
     for (int i = 0; i < ngal; i++) {
-        if (i == cur_gal && cd < 150000) continue;
         float rp[3];
         gal_relf(i, rp);
         float x = rp[0], y = rp[1], z = rp[2];
+        float gw = gal_glow_w(sqrtf(x * x + y * y + z * z)) * sc_wn;   /* inside it, its stars are drawn instead */
+        if (gw < 0.01f) continue;
         {   /* cheap rejection before any per-galaxy setup */
             float sx0, sy0, d0;
             if (!project(x, y, z, &sx0, &sy0, &d0)) continue;
@@ -763,29 +823,29 @@ static void build_nebulae(void) {
         int gm = i == cur_gal ? cur_morph : gal_morph(i);
         rng_t q = { gal_seed(i) * 0x9E3779B97F4A7C15ull + 7 };
         if (gm == GM_ELLIPTICAL) {                                             /* one smooth glow */
-            haze_blob(sx, sy, fo * R * 0.55f / dep, 0.5f, gr, gg, gb);
-            haze_blob(sx, sy, fo * R * 0.22f / dep, 0.6f, 255, 220, 170);
+            haze_blob(sx, sy, fo * R * 0.55f / dep, (0.5f) * gw, gr, gg, gb);
+            haze_blob(sx, sy, fo * R * 0.22f / dep, (0.6f) * gw, 255, 220, 170);
             continue;
         }
         haze_blob(sx, sy, fo * R * (gm == GM_LENTICULAR ? 0.4f : gm == GM_IRREGULAR ? 0.15f : 0.3f) / dep,
-                  gm == GM_RING ? 0.45f : 0.6f, 255, 225, 180);                 /* the warm core */
+                  (gm == GM_RING ? 0.45f : 0.6f) * gw, 255, 225, 180);                 /* the warm core */
         if (fo * R / dep < 3) continue;                                       /* too small for a disc */
         int nb = gm == GM_RING ? 14 : gm == GM_IRREGULAR ? 6 : 8;
         float qa = rng_f(&q) * 6.2831853f;
         for (int b = 0; b < nb; b++) {
-            float an = b * 6.2831853f / nb + qa, rr = R * (gm == GM_RING ? 0.6f : 0.55f), sz = 0.4f, bb = 0.2f;
+            float an = b * 6.2831853f / nb + qa, rr = R * (gm == GM_RING ? 0.6f : 0.5f), sz = gm == GM_RING ? 0.4f : 0.3f, bb = 0.2f;
             if (gm == GM_IRREGULAR) { an = rng_f(&q) * 6.2831853f; rr = R * rng_range(&q, 0.1f, 0.6f); sz = rng_range(&q, 0.15f, 0.35f); bb = 0.3f; }
             if (gm == GM_RING) { sz = 0.2f; bb = 0.22f; }
             if (gm == GM_LENTICULAR) { rr = R * 0.4f; bb = 0.12f; }
             float ca = cosf(an) * rr, sa = sinf(an) * rr;
             float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
             if (!project(px, py, pz, &sx, &sy, &dep)) continue;
-            haze_blob(sx, sy, fo * R * sz / dep, bb, gr, gg, gb);
+            haze_blob(sx, sy, fo * R * sz / dep, (bb) * gw, gr, gg, gb);
         }
         if (gm == GM_BARRED) for (int b = -1; b <= 1; b += 2) {               /* the bar */
             float ca = cosf(qa) * R * 0.2f * b, sa = sinf(qa) * R * 0.2f * b;
             float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
-            if (project(px, py, pz, &sx, &sy, &dep)) haze_blob(sx, sy, fo * R * 0.15f / dep, 0.4f, 255, 220, 170);
+            if (project(px, py, pz, &sx, &sy, &dep)) haze_blob(sx, sy, fo * R * 0.15f / dep, (0.4f) * gw, 255, 220, 170);
         }
     }
 }
@@ -864,6 +924,7 @@ static const uint8_t MEMBER_COL[2][4][3] = {
 };
 
 /* one deep-sky object: member stars when close, a point of light from afar */
+static float dso_lg_off;                         /* fades the globular clusters with their galaxy */
 static void draw_dso(const dso_t *d) {
     float x = d->x - (float)A.cam.px, y = d->y - (float)A.cam.py, z = d->z - (float)A.cam.pz;
     float d2 = x * x + y * y + z * z, sx, sy, dep;
@@ -885,11 +946,11 @@ static void draw_dso(const dso_t *d) {
             float px = x + mx, py = y + my, pz = z + mz;
             if (!project(px, py, pz, &sx, &sy, &dep)) continue;
             if (sx < -40 || sx > SCR_W + 40 || sy < -40 || sy > SCR_H + 40) continue;
-            draw_point(sx, sy, lg, px * px + py * py + pz * pz, c[0], c[1], c[2]);
+            draw_point(sx, sy, lg + dso_lg_off, px * px + py * py + pz * pz, c[0], c[1], c[2]);
         }
     } else if (project(x, y, z, &sx, &sy, &dep)) {
         if (sx >= -40 && sx <= SCR_W + 40 && sy >= -40 && sy <= SCR_H + 40)
-            draw_point(sx, sy, log10f(d->lum), d2, d->r, d->g, d->b);
+            draw_point(sx, sy, log10f(d->lum) + dso_lg_off, d2, d->r, d->g, d->b);
     }
     if (!project(x, y, z, &sx, &sy, &dep)) return;
     float ex = sx - pick_x, ey = sy - pick_y, e = ex * ex + ey * ey;
@@ -899,7 +960,13 @@ static void draw_dso(const dso_t *d) {
 static void draw_deep_sky(void) {
     if (S.dso) {
         for (int i = 0; i < ndsl; i++) draw_dso(&dsl[i]);
-        for (int i = 0; i < NGLOB; i++) draw_dso(&globs[i]);
+        float cd = sqrtf((float)(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz));
+        float fade = 1 - gal_glow_w(cd * 0.8f);
+        if (fade > 0.01f) {
+            dso_lg_off = log10f(fade);
+            for (int i = 0; i < NGLOB; i++) draw_dso(&globs[i]);
+            dso_lg_off = 0;
+        }
     }
     for (int i = 0; i < ngal; i++) {                   /* galaxies can be picked too */
         if (i == cur_gal) continue;
