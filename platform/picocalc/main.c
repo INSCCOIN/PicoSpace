@@ -184,7 +184,7 @@ static void kbd_service_(void) {
     int n = i2c_read_timeout_us(KBD_I2C, KBD_ADDR, b, 2, false, 20000);
     uint8_t r = pending_reg;
     pending_reg = 0;
-    next_poll = now + 2;
+    next_poll = now + 8;                         /* each poll blocks the CPU ~1-2 ms */
     if (n != 2) { next_poll = now + 100; return; }
     if (r == REG_BAT) { bat_pct = b[1] & 0x7F; return; }
     uint8_t state = b[0];
@@ -212,8 +212,12 @@ uint32_t plat_us(void) { return time_us_32(); }
 int plat_mhz(void) { return (int)(clock_get_hz(clk_sys) / 1000000); }
 
 /* ---------------- CPU speed ----------------
- * 225 MHz: SPI then runs at clk_peri/6 = 37.5 MHz, the panel's rated speed in
- * PicoMarket/CalcIDE. Needs a little more core voltage and a slower flash clock. */
+ * 300 MHz at 1.30 V (the most the RP2350 allows without unlocking), flash at
+ * 300/3 = 100 MHz. Important: set_sys_clock_pll() moves clk_peri to the 48 MHz
+ * USB PLL, which left the LCD's SPI at 12 MHz (~130 ms a frame). clk_peri is
+ * put back on the system PLL, divided by 2 (150 MHz), so SPI runs at
+ * 150/4 = 37.5 MHz. */
+#define CPU_MHZ 300
 static void __no_inline_not_in_flash_func(flash_div)(int div) {
     uint32_t t = qmi_hw->m[0].timing;
     qmi_hw->m[0].timing = (t & ~QMI_M0_TIMING_CLKDIV_BITS) | ((uint32_t)div << QMI_M0_TIMING_CLKDIV_LSB);
@@ -223,12 +227,14 @@ static void __no_inline_not_in_flash_func(flash_div)(int div) {
 
 static void set_cpu(void) {
     uint vco, p1, p2;
-    if (!check_sys_clock_khz(225000, &vco, &p1, &p2)) return;
-    vreg_set_voltage(VREG_VOLTAGE_1_20);
+    if (!check_sys_clock_khz(CPU_MHZ * 1000, &vco, &p1, &p2)) return;
+    vreg_set_voltage(VREG_VOLTAGE_1_30);
     busy_wait_us_32(1000);
     flash_div(3);
     uint32_t irq = save_and_disable_interrupts();
     set_sys_clock_pll(vco, p1, p2);
+    clock_configure_int_divider(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
+                                CPU_MHZ * 1000000u, CPU_MHZ > 150 ? 2 : 1);
     restore_interrupts(irq);
 }
 
