@@ -1,0 +1,310 @@
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "universe.h"
+#include "rng.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+uint32_t galaxy_seed;
+gpoint_t bg_pts[NBG];
+
+static int   n_arms;
+static double pitch_k, arm_rot;
+static char  arm_names[4][16];
+static char  gal_name[18];
+static char  region_buf[40];
+
+/* ---------------- names ---------------- */
+static const char *SYL[] = {
+    "ka", "vel", "or", "thi", "mar", "sen", "du", "ra", "quo", "lin", "es", "tar",
+    "ny", "bel", "cor", "ae", "io", "zan", "phe", "ul", "mon", "dra", "ky", "sol",
+    "ven", "ith", "rho", "ga", "nex", "lo", "vi", "ser", "an", "tu", "ce", "xa",
+    "bra", "um", "el", "shi", "ko", "ari", "ten", "yr", "qua", "mi", "dol", "fen"
+};
+#define NSYL ((int)(sizeof SYL / sizeof SYL[0]))
+
+void make_name(uint64_t seed, char *out, int len) {
+    rng_t r = { seed ^ 0x5EEDull };
+    int n = 2 + (rng_u32(&r) % 3 == 0);
+    out[0] = 0;
+    for (int i = 0; i < n; i++) {
+        const char *s = SYL[rng_u32(&r) % NSYL];
+        if ((int)(strlen(out) + strlen(s)) >= len) break;
+        strcat(out, s);
+    }
+    if (out[0] >= 'a' && out[0] <= 'z') out[0] -= 32;
+}
+
+const char *galaxy_name(void) { return gal_name; }
+
+/* ---------------- galaxy shape ---------------- */
+static inline double smooth(double a, double b, double x) {
+    double t = (x - a) / (b - a);
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+}
+
+/* 1 on the centre line of a spiral arm, falling to ~0 between arms */
+static float arm_strength(double x, double z, int *idx) {
+    double r = sqrt(x * x + z * z);
+    if (r < 500) r = 500;
+    double th = atan2(z, x);
+    double ph = (th - log(r / 1000.0) * pitch_k - arm_rot) * n_arms / (2 * M_PI);
+    double k = floor(ph + 0.5), f = ph - k;
+    if (idx) {
+        int i = (int)fmod(k, n_arms);
+        if (i < 0) i += n_arms;
+        *idx = i;
+    }
+    return (float)exp(-(f * f) / (2 * 0.11 * 0.11));
+}
+
+static double arm_factor(double x, double z, double r) {
+    double w = smooth(3000, 9000, r);
+    return (1 - w) + w * (0.3 + 1.4 * arm_strength(x, z, NULL));
+}
+
+double galaxy_density(double x, double y, double z) {
+    double r = sqrt(x * x + z * z);
+    double rs = sqrt(r * r + y * y * 2.5);
+    double disc = 0.004 * exp(-(r - 26000) / 9000.0) * exp(-fabs(y) / 700.0) * arm_factor(x, z, r);
+    if (r > 45000) disc *= exp(-(r - 45000) / 2500.0);
+    double bulge = 1.5 * exp(-rs / 1100.0);
+    double halo = 3e-6 * exp(-rs / 20000.0);
+    return disc + bulge + halo;
+}
+
+const char *galaxy_region(double x, double y, double z) {
+    double r = sqrt(x * x + z * z);
+    double rs = sqrt(r * r + y * y);
+    if (rs < 2500) return "Galactic core";
+    if (rs < 7000) return "Central bulge";
+    if (fabs(y) > 4000 || r > 52000) return r > 52000 ? "Intergalactic void" : "Galactic halo";
+    if (r > 44000) return "Outer rim";
+    int idx;
+    float a = arm_strength(x, z, &idx);
+    if (a > 0.45f) snprintf(region_buf, sizeof region_buf, "%s Arm", arm_names[idx]);
+    else snprintf(region_buf, sizeof region_buf, "Gap near %s Arm", arm_names[idx]);
+    return region_buf;
+}
+
+/* ---------------- stellar physics ---------------- */
+void temp_color(float T, uint8_t *r, uint8_t *g, uint8_t *b) {
+    /* black-body approximation (Tanner Helland fit) */
+    float t = T / 100.0f, R, G, B;
+    if (t < 10) t = 10;
+    if (t <= 66) R = 255; else R = 329.698727f * powf(t - 60, -0.1332047f);
+    if (t <= 66) G = 99.4708025f * logf(t) - 161.1195681f; else G = 288.1221695f * powf(t - 60, -0.0755148f);
+    if (t >= 66) B = 255; else if (t <= 19) B = 0; else B = 138.5177312f * logf(t - 10) - 305.0447927f;
+    *r = (uint8_t)(R < 0 ? 0 : R > 255 ? 255 : R);
+    *g = (uint8_t)(G < 0 ? 0 : G > 255 ? 255 : G);
+    *b = (uint8_t)(B < 0 ? 0 : B > 255 ? 255 : B);
+}
+
+/* Kroupa initial mass function, 0.08 - 120 solar masses */
+static float imf(rng_t *r) {
+    float u = rng_f(r), v = rng_f(r);
+    float a, b, al;
+    if (u < 0.761f) { a = 0.08f; b = 0.5f; al = 1.3f; }
+    else            { a = 0.5f;  b = 120.0f; al = 2.3f; }
+    float e = 1.0f - al;
+    return powf(powf(a, e) + v * (powf(b, e) - powf(a, e)), 1.0f / e);
+}
+
+static float ms_lum(float m) {
+    if (m < 0.43f) return 0.23f * powf(m, 2.3f);
+    if (m < 2.0f) return powf(m, 4.0f);
+    if (m < 55.0f) return 1.4f * powf(m, 3.5f);
+    return 32000.0f * m;
+}
+
+typedef struct { float mass, lum, radius, temp; uint8_t kind; } phys_t;
+
+static void evolve(float m, float age, rng_t *r, phys_t *o) {
+    float L0 = ms_lum(m);
+    float tms = 10.0f * m / L0;                     /* main-sequence lifetime, Gyr */
+    o->mass = m;
+    if (age < tms) {
+        float f = age / tms;
+        o->kind = SK_MS;
+        o->lum = L0 * (0.75f + 0.5f * f);
+        o->radius = (m < 1 ? powf(m, 0.8f) : powf(m, 0.57f)) * (0.92f + 0.2f * f);
+        o->temp = 5772.0f * powf(o->lum / (o->radius * o->radius), 0.25f);
+        return;
+    }
+    if (age < tms * 1.12f) {
+        if (m < 8) {
+            o->kind = SK_GIANT;
+            o->lum = rng_log(r, 30, 2500) * powf(m, 0.8f);
+            o->temp = rng_range(r, 3400, 5100);
+        } else {
+            o->kind = SK_SUPERGIANT;
+            o->lum = L0 * rng_range(r, 1.0f, 1.6f);
+            o->temp = rng_f(r) < 0.6f ? rng_range(r, 3300, 4300) : rng_range(r, 8000, 26000);
+            o->mass = m * 0.85f;
+        }
+        float tt = o->temp / 5772.0f;
+        o->radius = sqrtf(o->lum) / (tt * tt);
+        return;
+    }
+    float tcool = age - tms * 1.12f;
+    if (m < 8) {
+        o->kind = SK_WD;
+        o->mass = 0.5f + 0.09f * (m - 1);
+        if (o->mass < 0.5f) o->mass = 0.5f;
+        if (o->mass > 1.3f) o->mass = 1.3f;
+        o->radius = 0.0125f * powf(o->mass / 0.6f, -0.333f);
+        o->temp = 9000.0f * powf(tcool + 0.01f, -0.35f);
+        if (o->temp > 100000) o->temp = 100000;
+        if (o->temp < 3800) o->temp = 3800;
+    } else if (m < 25) {
+        o->kind = SK_NS;
+        o->mass = rng_range(r, 1.2f, 2.0f);
+        o->radius = 1.44e-5f;
+        o->temp = rng_log(r, 1e5f, 1e6f);
+    } else {
+        o->kind = SK_BH;
+        o->mass = m * rng_range(r, 0.25f, 0.5f);
+        if (o->mass < 5) o->mass = 5;
+        o->radius = 4.24e-6f * o->mass;       /* event horizon */
+        o->temp = 0;
+        o->lum = 0;
+        return;
+    }
+    float tt = o->temp / 5772.0f;
+    o->lum = o->radius * o->radius * tt * tt * tt * tt;
+}
+
+static void spectral(const phys_t *p, char *o) {
+    static const struct { char c; float lo, hi; } cls[] = {
+        {'O', 30000, 50000}, {'B', 10000, 30000}, {'A', 7500, 10000}, {'F', 6000, 7500},
+        {'G', 5200, 6000}, {'K', 3700, 5200}, {'M', 2300, 3700}
+    };
+    if (p->kind == SK_BH) { strcpy(o, "BH"); return; }
+    if (p->kind == SK_NS) { strcpy(o, "NS"); return; }
+    if (p->kind == SK_WD) {
+        int s = (int)(50400.0f / p->temp + 0.5f);
+        snprintf(o, 8, "DA%d", s > 9 ? 9 : s);
+        return;
+    }
+    int i = 0;
+    while (i < 6 && p->temp < cls[i].lo) i++;
+    float T = p->temp > cls[i].hi ? cls[i].hi : p->temp < cls[i].lo ? cls[i].lo : p->temp;
+    int sub = (int)(10.0f * (cls[i].hi - T) / (cls[i].hi - cls[i].lo));
+    if (sub > 9) sub = 9;
+    const char *lc = p->kind == SK_MS ? "V" : p->kind == SK_GIANT ? "III" : "I";
+    snprintf(o, 8, "%c%d %s", cls[i].c, sub, lc);
+}
+
+const char *star_kind_name(int kind) {
+    switch (kind) {
+    case SK_MS: return "Main-sequence star";
+    case SK_GIANT: return "Red giant";
+    case SK_SUPERGIANT: return "Supergiant";
+    case SK_WD: return "White dwarf";
+    case SK_NS: return "Neutron star";
+    default: return "Black hole";
+    }
+}
+
+/* ---------------- sectors ---------------- */
+int sector_count(int32_t sx, int32_t sy, int32_t sz) {
+    double cx = (sx + 0.5) * SECTOR_LY, cy = (sy + 0.5) * SECTOR_LY, cz = (sz + 0.5) * SECTOR_LY;
+    double lam = galaxy_density(cx, cy, cz) * SECTOR_LY * SECTOR_LY * SECTOR_LY;
+    rng_t r = { hash4(galaxy_seed, sx, sy, sz, -1) };
+    int n = rng_poisson(&r, (float)lam);
+    return n > SECTOR_MAX ? SECTOR_MAX : n;
+}
+
+void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
+    memset(s, 0, sizeof *s);
+    s->sx = sx; s->sy = sy; s->sz = sz; s->idx = idx;
+    s->seed = hash4(galaxy_seed, sx, sy, sz, idx);
+    rng_t r = { s->seed };
+    s->x = (sx + rng_f(&r)) * SECTOR_LY;
+    s->y = (sy + rng_f(&r)) * SECTOR_LY;
+    s->z = (sz + rng_f(&r)) * SECTOR_LY;
+
+    double rr = sqrt(s->x * s->x + s->z * s->z), rs = sqrt(rr * rr + s->y * s->y);
+    float arm = rr > 3000 ? arm_strength(s->x, s->z, NULL) : 0;
+    float m = imf(&r);
+    float age;
+    if (rs < 6000 || fabs(s->y) > 3000) age = rng_range(&r, 7.0f, 12.5f);          /* old bulge / halo */
+    else if (rng_f(&r) < 0.3f * arm) age = 0.002f + 0.25f * rng_f(&r) * rng_f(&r);   /* young arm stars */
+    else age = rng_range(&r, 0.05f, 12.0f);
+    s->age = age;
+
+    phys_t p;
+    evolve(m, age, &r, &p);
+    s->mass = p.mass; s->lum = p.lum; s->radius = p.radius; s->temp = p.temp; s->kind = p.kind;
+    spectral(&p, s->spec);
+    if (p.kind == SK_BH) { s->r = 90; s->g = 60; s->b = 140; }
+    else temp_color(p.temp, &s->r, &s->g, &s->b);
+
+    /* companion: multiplicity rises with mass */
+    float pbin = 0.25f + 0.35f * (m > 2 ? 1 : m / 2);
+    if (rng_f(&r) < pbin && p.kind != SK_BH) {
+        float cm = m * rng_range(&r, 0.1f, 1.0f);
+        if (cm < 0.08f) cm = 0.08f;
+        phys_t c;
+        evolve(cm, age, &r, &c);
+        s->binary = 1;
+        s->c_mass = c.mass; s->c_lum = c.lum; s->c_radius = c.radius; s->c_temp = c.temp; s->c_kind = c.kind;
+        s->c_sep = rng_log(&r, 0.05f, 2000.0f);
+        spectral(&c, s->c_spec);
+        if (c.kind == SK_BH) { s->cr = 90; s->cg = 60; s->cb = 140; }
+        else temp_color(c.temp, &s->cr, &s->cg, &s->cb);
+    }
+
+    uint32_t catnum = (uint32_t)(hash4(galaxy_seed, sx, sy, sz, -7) % 90000u) + 10000u;
+    snprintf(s->cat, sizeof s->cat, "PSC %05u-%d", (unsigned)catnum, idx);
+    if (s->lum > 5 || rng_u32(&r) % 4 == 0) make_name(s->seed, s->name, 12);
+    else strcpy(s->name, s->cat);
+}
+
+/* ---------------- whole galaxy ---------------- */
+void galaxy_init(uint32_t seed) {
+    galaxy_seed = seed;
+    rng_t r = { mix64(seed * 7919ull + 1) };
+    n_arms = 2 + (int)(rng_u32(&r) % 3);
+    pitch_k = 1.0 / tan(rng_range(&r, 11.0f, 19.0f) * M_PI / 180.0);
+    arm_rot = rng_f(&r) * 2 * M_PI;
+    for (int i = 0; i < 4; i++) make_name(mix64(seed + 100 + i), arm_names[i], 11);
+    make_name(mix64(seed + 999), gal_name, 12);
+
+    int i = 0;
+    while (i < NBG) {
+        double x, y, z;
+        float cr, cg, cb;
+        if (rng_f(&r) < 0.17f) {                 /* bulge: old, warm light */
+            x = rng_normal(&r) * 1900; z = rng_normal(&r) * 1900; y = rng_normal(&r) * 1200;
+            cr = 255; cg = rng_range(&r, 185, 215); cb = rng_range(&r, 120, 160);
+        } else {                                 /* disc */
+            double u1 = rng_f(&r) + 1e-6, u2 = rng_f(&r) + 1e-6;
+            double rr = -9000.0 * log(u1 * u2);
+            if (rr > 52000) continue;
+            double th = rng_f(&r) * 2 * M_PI;
+            x = rr * cos(th); z = rr * sin(th);
+            double h = -450.0 * log(rng_f(&r) + 1e-6);
+            y = rng_f(&r) < 0.5f ? h : -h;
+            float a = arm_strength(x, z, NULL);
+            double w = smooth(3000, 9000, rr);
+            double af = (1 - w) + w * (0.3 + 1.4 * a);
+            if (rng_f(&r) * 1.7f > af) continue;
+            float t = (float)(a * w);
+            if (t > 0.6f && rng_f(&r) < 0.05f) { cr = 255; cg = 110; cb = 150; }   /* glowing nebula */
+            else {
+                cr = 255 - 105 * t; cg = 225 - 40 * t; cb = 190 + 65 * t;
+            }
+        }
+        bg_pts[i].x = (int16_t)(x / 2);
+        bg_pts[i].y = (int16_t)(y / 2);
+        bg_pts[i].z = (int16_t)(z / 2);
+        bg_pts[i].col = (uint16_t)((((int)cr & 0xF8) << 8) | (((int)cg & 0xFC) << 3) | ((int)cb >> 3));
+        i++;
+    }
+}

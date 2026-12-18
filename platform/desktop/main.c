@@ -1,0 +1,214 @@
+/* Desktop harness: runs the exact PicoSpace code in an SDL2 window, or
+ * headless from a script to take screenshots.
+ *   picospace [--seed N]
+ *   picospace --seed N --script "wait:500 hold:w:1500 key:tab shot:out.png"
+ * Script steps: wait:MS  key:NAME  hold:NAME:MS  shot:FILE.png
+ * Key names: up down left right enter esc tab space f1, or one character. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <SDL.h>
+#include "../../src/app.h"
+#include "../../src/platform.h"
+
+static int headless;
+static uint32_t vclock;
+static int keyq[64], kh, kt;
+static uint8_t held[256];
+static SDL_Window *win;
+static SDL_Renderer *ren;
+static SDL_Texture *tex;
+static const uint16_t *last_fb;
+
+static void push_key(int k) { int n = (kt + 1) & 63; if (n != kh) { keyq[kt] = k; kt = n; } }
+
+static int map_sdl(SDL_Keycode s) {
+    switch (s) {
+    case SDLK_UP: return K_UP;
+    case SDLK_DOWN: return K_DOWN;
+    case SDLK_LEFT: return K_LEFT;
+    case SDLK_RIGHT: return K_RIGHT;
+    case SDLK_RETURN: case SDLK_KP_ENTER: return K_ENTER;
+    case SDLK_ESCAPE: return K_ESC;
+    case SDLK_TAB: return K_TAB;
+    case SDLK_BACKSPACE: return K_BS;
+    case SDLK_F1: return K_F1;
+    case SDLK_KP_PLUS: return '+';
+    case SDLK_KP_MINUS: return '-';
+    default: return (s > 0 && s < 128) ? (int)s : -1;
+    }
+}
+
+static void pump(void) {
+    if (headless) return;
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) exit(0);
+        if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+            int k = map_sdl(e.key.keysym.sym);
+            if (k < 0) continue;
+            held[k & 255] = e.type == SDL_KEYDOWN;
+            if (e.type == SDL_KEYDOWN && !e.key.repeat) push_key(k);
+            else if (e.type == SDL_KEYDOWN && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)) push_key(k);
+        }
+    }
+}
+
+uint32_t plat_ms(void) { return headless ? vclock : SDL_GetTicks(); }
+int plat_key(void) {
+    pump();
+    if (kh == kt) return -1;
+    int k = keyq[kh]; kh = (kh + 1) & 63;
+    return k;
+}
+int plat_held(int key) { return held[key & 255]; }
+int plat_battery(void) { return -1; }
+
+void plat_present(const uint16_t *f) {
+    last_fb = f;
+    if (headless) return;
+    SDL_UpdateTexture(tex, NULL, f, SCR_W * 2);
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, tex, NULL, NULL);
+    SDL_RenderPresent(ren);
+}
+
+/* ---------------- PNG (stored, uncompressed) ---------------- */
+static uint32_t crc_tab[256];
+static uint32_t crc(uint32_t c, const uint8_t *b, size_t n) {
+    if (!crc_tab[1]) for (uint32_t i = 0; i < 256; i++) { uint32_t x = i; for (int k = 0; k < 8; k++) x = x & 1 ? 0xEDB88320u ^ (x >> 1) : x >> 1; crc_tab[i] = x; }
+    c = ~c;
+    while (n--) c = crc_tab[(c ^ *b++) & 255] ^ (c >> 8);
+    return ~c;
+}
+static void be32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static void chunk(FILE *f, const char *type, const uint8_t *d, uint32_t n) {
+    uint8_t h[8]; be32(h, n); memcpy(h + 4, type, 4);
+    fwrite(h, 1, 8, f); if (n) fwrite(d, 1, n, f);
+    uint32_t c = crc(0, (const uint8_t *)type, 4); c = crc(c, d, n);
+    uint8_t t[4]; be32(t, c); fwrite(t, 1, 4, f);
+}
+static void save_png(const char *path, const uint16_t *f) {
+    size_t raw_n = SCR_H * (1 + SCR_W * 3);
+    uint8_t *raw = malloc(raw_n), *z = malloc(raw_n + raw_n / 65535 * 5 + 64);
+    size_t o = 0;
+    for (int y = 0; y < SCR_H; y++) {
+        raw[o++] = 0;
+        for (int x = 0; x < SCR_W; x++) {
+            uint16_t p = f[y * SCR_W + x];
+            int r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
+            raw[o++] = (uint8_t)(r * 255 / 31); raw[o++] = (uint8_t)(g * 255 / 63); raw[o++] = (uint8_t)(b * 255 / 31);
+        }
+    }
+    size_t zo = 0; z[zo++] = 0x78; z[zo++] = 0x01;
+    uint32_t a = 1, b2 = 0;
+    for (size_t i = 0; i < raw_n; i++) { a = (a + raw[i]) % 65521; b2 = (b2 + a) % 65521; }
+    for (size_t i = 0; i < raw_n; i += 65535) {
+        size_t n = raw_n - i > 65535 ? 65535 : raw_n - i;
+        z[zo++] = i + n == raw_n; z[zo++] = n & 255; z[zo++] = n >> 8; z[zo++] = ~n & 255; z[zo++] = (~n >> 8) & 255;
+        memcpy(z + zo, raw + i, n); zo += n;
+    }
+    be32(z + zo, (b2 << 16) | a); zo += 4;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) { perror(path); exit(1); }
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, fp);
+    uint8_t ih[13]; be32(ih, SCR_W); be32(ih + 4, SCR_H); ih[8] = 8; ih[9] = 2; ih[10] = ih[11] = ih[12] = 0;
+    chunk(fp, "IHDR", ih, 13); chunk(fp, "IDAT", z, (uint32_t)zo); chunk(fp, "IEND", NULL, 0);
+    fclose(fp);
+    free(raw); free(z);
+}
+
+/* ---------------- script ---------------- */
+static int keyname(const char *s) {
+    static const struct { const char *n; int k; } t[] = {
+        {"up", K_UP}, {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"enter", K_ENTER},
+        {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcmp(s, t[i].n)) return t[i].k;
+    return (unsigned char)s[0];
+}
+
+static void run_ms(int ms) {
+    do { vclock += 33; app_frame(); ms -= 33; } while (ms > 0);
+}
+
+static void run_script(char *s) {
+    for (char *tok = strtok(s, " "); tok; tok = strtok(NULL, " ")) {
+        if (!strncmp(tok, "wait:", 5)) run_ms(atoi(tok + 5));
+        else if (!strncmp(tok, "key:", 4)) { push_key(keyname(tok + 4)); run_ms(33); }
+        else if (!strncmp(tok, "hold:", 5)) {
+            char name[16]; int ms = 0;
+            char *c = strchr(tok + 5, ':');
+            if (!c) continue;
+            snprintf(name, sizeof name, "%.*s", (int)(c - tok - 5), tok + 5);
+            ms = atoi(c + 1);
+            int k = keyname(name);
+            held[k & 255] = 1; push_key(k);
+            run_ms(ms);
+            held[k & 255] = 0;
+        } else if (!strncmp(tok, "shot:", 5)) { save_png(tok + 5, last_fb); printf("saved %s\n", tok + 5); }
+        else fprintf(stderr, "unknown step %s\n", tok);
+    }
+}
+
+/* print what the generator produces around the starting point */
+static void stats(uint32_t seed) {
+    static const char *pt[] = { "dwarf", "barren", "desert", "terran", "ocean", "ice", "lava", "venus",
+                                "icegiant", "gasgiant", "hotjup" };
+    galaxy_init(seed);
+    int nstar = 0, kinds[6] = { 0 }, cls[128] = { 0 }, ptype[PT__N] = { 0 }, nplan = 0, life = 0, cx = 0, bin = 0;
+    star_t s; system_t sys;
+    for (int x = -6; x < 6; x++) for (int y = -2; y < 2; y++) for (int z = -6; z < 6; z++) {
+        int sx = 1625 + x, sy = y, sz = 18 + z, n = sector_count(sx, sy, sz);
+        for (int i = 0; i < n; i++) {
+            star_gen(&s, sx, sy, sz, i);
+            if (s.kind == SK_BH && kinds[SK_BH] == 0) printf("black hole: --goto %d %d %d %d\n", sx, sy, sz, i);
+            nstar++; kinds[s.kind]++; cls[(unsigned char)s.spec[0]]++; bin += s.binary;
+            system_gen(&s, &sys);
+            for (int k = 0; k < sys.n; k++) {
+                nplan++; ptype[sys.p[k].type]++;
+                if (sys.p[k].life) life++;
+                if (sys.p[k].life == LIFE_COMPLEX) { cx++; if (cx <= 3) printf("complex life: %s (--goto %d %d %d %d, planet %d)\n", sys.p[k].name, sx, sy, sz, i, k + 1); }
+                if (sys.p[k].rings && sys.p[k].type == PT_GASGIANT && ptype[PT_GASGIANT] < 3) printf("ringed giant: --goto %d %d %d %d planet %d\n", sx, sy, sz, i, k + 1);
+            }
+        }
+    }
+    printf("%d stars in %d ly^3, binaries %d\n", nstar, 12 * 4 * 12 * 16 * 16 * 16, bin);
+    printf("MS %d giant %d supergiant %d WD %d NS %d BH %d\n", kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[5]);
+    printf("O%d B%d A%d F%d G%d K%d M%d\n", cls['O'], cls['B'], cls['A'], cls['F'], cls['G'], cls['K'], cls['M']);
+    printf("%d planets (%.2f per star), life %d, complex %d\n", nplan, (float)nplan / nstar, life, cx);
+    for (int i = 0; i < PT__N; i++) printf("  %-9s %d\n", pt[i], ptype[i]);
+}
+
+int main(int argc, char **argv) {
+    uint32_t seed = 1;
+    char *script = NULL;
+    int go[4] = { 0, 0, 0, -1 };
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
+        else if (!strcmp(argv[i], "--goto") && i + 4 < argc) for (int k = 0; k < 4; k++) go[k] = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--stats")) { stats(seed); return 0; }
+    }
+    if (script) {
+        headless = 1;
+        vclock = 1000;
+        app_init(seed);
+        if (go[3] >= 0) {               /* start inside a given system: --goto sx sy sz idx */
+            star_t s;
+            star_gen(&s, go[0], go[1], go[2], go[3]);
+            A.view = V_SYSTEM;
+            system_enter(&s);
+        }
+        run_script(script);
+        return 0;
+    }
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    win = SDL_CreateWindow("PicoSpace", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCR_W * 2, SCR_H * 2,
+                           SDL_WINDOW_RESIZABLE);
+    ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    SDL_RenderSetLogicalSize(ren, SCR_W, SCR_H);
+    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCR_W, SCR_H);
+    app_init(seed);
+    for (;;) app_frame();
+}

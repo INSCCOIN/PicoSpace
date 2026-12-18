@@ -1,1 +1,106 @@
-# PicoWorld
+# PicoSpace
+
+A procedural universe explorer for the ClockworkPi **PicoCalc** (Raspberry Pi Pico 2 / Pico 2 W, RP2350).
+
+Fly freely through a spiral galaxy of billions of stars. Every star, planet and orbit is generated on
+the fly from a single seed, using real astrophysics. Nothing is stored, and the same seed always
+gives the same galaxy.
+
+| Free flight | Galaxy map | Star system | Close-up |
+|---|---|---|---|
+| Milky Way glow, real star colours | Spiral arms, jump anywhere | Kepler orbits, habitable zone | Lit, rotating globe + data sheet |
+
+## What is simulated
+
+**Galaxy**
+- An exponential disc with 2 to 4 logarithmic spiral arms, a central bulge and a sparse halo.
+- Arm count, pitch, rotation and names come from the seed.
+- Star density near the Sun's distance from the core is about 0.004 stars/ly³, close to the real value.
+- Space is divided into 16-light-year sectors. Each sector's stars come from a hash of the seed and
+  the sector's coordinates.
+
+**Stars**
+- Masses are drawn from the Kroupa initial mass function. Ages are young in the arms and old in
+  the bulge and halo.
+- Each star evolves according to its mass and age: main sequence, red giant, supergiant, white
+  dwarf, neutron star or black hole.
+- Luminosity, radius, temperature, spectral class (for example `G2 V` or `DA4`) and black-body colour
+  follow from that.
+- Binary companions are common, and more so for heavier stars.
+
+**Planets**
+- Planet spacing is set from the star's mass, and the snow line decides whether rocky planets or
+  giants form.
+- Hot Jupiters, mini-Neptunes, ice giants and gas giants each appear at realistic rates.
+- Equilibrium temperature, atmosphere retention, greenhouse warming and liquid-water conditions
+  decide the planet type: lava, greenhouse, desert, terran, ocean, ice, barren or dwarf.
+- Also generated: tidal locking, day length, axial tilt, moons and rings. Rare biospheres can appear,
+  and only on stable, old enough worlds.
+- Each planet gets an Earth Similarity Index (ESI).
+- Orbits are full Keplerian ellipses, solved in real time, with time control from real time up to
+  10 years per second.
+
+**Close-ups**
+- Planet surfaces are baked from 3D noise for their type: continents, ice caps and clouds; craters;
+  dunes; glowing lava cracks; banded gas giants with storms; rings.
+- Stars show limb darkening and granulation. Black holes show a lensed accretion disc.
+
+Run `picospace --stats` on the desktop build to print the star and planet statistics for a region.
+
+## Controls
+
+Press **H** in any view for help.
+
+| View | Keys |
+|---|---|
+| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · G: galaxy map |
+| Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · `,` / `.`: time slower/faster · Space: pause · ENTER: close-up · ESC: leave |
+| Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
+| Galaxy map | Arrows: move cursor · Z/X: zoom · C: centre on you · ENTER: jump · N/P: next/previous galaxy seed · ESC: back |
+
+## Building for the PicoCalc
+
+```bash
+git clone https://github.com/raspberrypi/pico-sdk --branch 2.1.1 --depth 1
+mkdir build && cd build
+cmake .. -DPICO_SDK_PATH=/path/to/pico-sdk        # PICO_BOARD defaults to pico2_w
+make -j
+```
+
+Hold BOOTSEL while plugging the Pico in, then copy `build/picospace.uf2` (or the prebuilt
+`dist/picospace.uf2`) onto the drive that appears.
+
+The firmware runs the CPU at 200 MHz and sends frames to the LCD by DMA over SPI. It polls the
+keyboard on I²C while each frame is being sent. The LCD and keyboard code follows PicoMarket and
+CalcIDE.
+
+### Memory budget (RP2350, 520 KB SRAM)
+
+| Use | Size |
+|---|---|
+| Framebuffer, 320×320 RGB565 | 200 KB |
+| Galaxy sample points | 78 KB |
+| Shared arena: star caches, Milky Way glow, planet texture and lookup tables | 164 KB |
+| Heap left | ~60 KB |
+
+## Desktop build
+
+The desktop build runs the same code in an SDL2 window at 2× scale.
+
+```bash
+cd platform/desktop && make
+./picospace --seed 1
+```
+
+For scripted screenshots:
+
+```bash
+./picospace --script "wait:500 key:tab key:enter wait:9000 shot:system.png"
+```
+
+To start inside a given system, use `--goto SX SY SZ IDX`. `--stats` prints the coordinates of some
+interesting systems.
+
+## Licence
+
+MIT. The Spleen 6×12 font is BSD-2-Clause; see `FONT_LICENSE`.
