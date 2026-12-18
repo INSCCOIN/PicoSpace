@@ -71,13 +71,13 @@ void journal_frame(void) {
         if (tab) {
             entry_t *e = &logs[nlog - 1 - i];
             const char *gname = "?";
-            for (int g = 0; g < ngal; g++) if (gals[g].seed == e->gseed) gname = gals[g].name;
+            for (int g = 0; g < ngal; g++) if (gals[g].seed == e->gseed) gname = gal_name(g);
             gfx_textf(6, y, i == sel ? C_TEXT : C_DIM, "%3d %s", nlog_total - i, e->name);
             gfx_text(SCR_W - 6 - FONT_W * (int)strlen(gname), y, gname, C_DIM);
         } else {
             bookmark_t *m = &bms[i];
             gfx_textf(6, y, i == sel ? C_TEXT : C_DIM, "%s", m->name);
-            const char *gname = m->useed == universe_seed && m->gal >= 0 && m->gal < ngal ? gals[m->gal].name : "other seed";
+            const char *gname = m->useed == universe_seed && m->gal >= 0 && m->gal < ngal ? gal_name(m->gal) : "other seed";
             snprintf(b, sizeof b, "%s", gname);
             gfx_text(SCR_W - 6 - FONT_W * (int)strlen(b), y, b, C_DIM);
         }

@@ -180,8 +180,8 @@ static const char *const HELP[] = {
 
 void system_frame(void) {
     float dt = A.dt;
-    if (plat_held(K_UP)) A.zoom *= powf(2.5f, dt);
-    if (plat_held(K_DOWN)) A.zoom /= powf(2.5f, dt);
+    if (plat_held(K_UP)) A.zoom *= powf(2.5f, dt * dpad(K_UP));
+    if (plat_held(K_DOWN)) A.zoom /= powf(2.5f, dt * dpad(K_DOWN));
     if (A.zoom < 1e-3f) A.zoom = 1e-3f;
     if (A.zoom > 1e6f) A.zoom = 1e6f;
     if (plat_held('q')) A.az -= 1.2f * dt;

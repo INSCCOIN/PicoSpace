@@ -7,7 +7,10 @@ In every view:
 | Key | Action |
 |---|---|
 | F5 | Screenshot, saved as `PicoSpace/shot_NNN.bmp` on the SD card |
-| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies in the universe (48–256), pulsar flashes (off by default)); saved to `PicoSpace/settings.txt` |
+| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies in the universe (48–512), pulsar flashes (off by default), galaxy names on the map); saved to `PicoSpace/settings.txt` |
+
+Arrow keys are gentle when tapped and speed up over about half a second when held, so small
+corrections (turning, panning the map, zooming a system) are easy on the D-pad.
 
 The PicoCalc's own **<** and **>** keys (screen brightness) are not used by PicoSpace.
 

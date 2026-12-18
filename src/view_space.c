@@ -324,7 +324,7 @@ static void lock_under(void) {
 static void target_name(char *b, int n) {
     if (A.tkind == T_STAR) snprintf(b, n, "%s", A.target.name);
     else if (A.tkind == T_DSO) dso_name(&A.tdso, b, n);
-    else snprintf(b, n, "%s galaxy", gals[A.tgal].name);
+    else snprintf(b, n, "%s galaxy", gal_name(A.tgal));
 }
 
 /* Crossing into another galaxy: its seed takes over, and the camera's
@@ -341,7 +341,7 @@ static void galaxy_check(void) {
         reset_lists();
         if (was_target || A.has_target) { A.has_target = 0; A.autopilot = 0; }
         if (was_target) A.cam.speed = 0;
-        toast("Entering the %s galaxy", gals[i].name);
+        toast("Entering the %s galaxy", gal_name(i));
         return;
     }
 }
@@ -433,10 +433,10 @@ static void steer_to(const double *t, float dt) {
 static void update(float dt) {
     float turn = 1.2f * dt;
     int manual = 0;
-    if (plat_held(K_LEFT))  { yaw(-turn); manual = 1; }
-    if (plat_held(K_RIGHT)) { yaw(turn); manual = 1; }
-    if (plat_held(K_UP))    { pitch(turn); manual = 1; }
-    if (plat_held(K_DOWN))  { pitch(-turn); manual = 1; }
+    if (plat_held(K_LEFT))  { yaw(-turn * dpad(K_LEFT)); manual = 1; }
+    if (plat_held(K_RIGHT)) { yaw(turn * dpad(K_RIGHT)); manual = 1; }
+    if (plat_held(K_UP))    { pitch(turn * dpad(K_UP)); manual = 1; }
+    if (plat_held(K_DOWN))  { pitch(-turn * dpad(K_DOWN)); manual = 1; }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
     if (dt > 0 && plat_held('=')) {
@@ -578,7 +578,8 @@ static void build_nebulae(void) {
         double rp[3];
         gal_rel(i, rp);
         float x = (float)rp[0], y = (float)rp[1], z = (float)rp[2];
-        const galaxy_t *g = &gals[i];
+        uint8_t gr, gg, gb;
+        gal_color(i, &gr, &gg, &gb);
         float n[3] = { 0, 1, 0 }, u[3], v[3];       /* every disc lies in the X-Z plane */
         if (i == cur_gal) { n[0] = 0; n[1] = 1; n[2] = 0; }
         float a[3] = { fabsf(n[0]) < 0.9f ? 1.0f : 0.0f, fabsf(n[0]) < 0.9f ? 0.0f : 1.0f, 0 };
@@ -593,7 +594,7 @@ static void build_nebulae(void) {
             float an = b * 0.785398f, ca = cosf(an) * R * 0.55f, sa = sinf(an) * R * 0.55f;
             float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
             if (!project(px, py, pz, &sx, &sy, &dep)) continue;
-            haze_blob(sx, sy, fo * R * 0.4f / dep, 0.2f, g->r, g->g, g->b);
+            haze_blob(sx, sy, fo * R * 0.4f / dep, 0.2f, gr, gg, gb);
         }
     }
 }
@@ -856,7 +857,7 @@ static void draw_hud(void) {
             double rp[3];
             gal_rel(under, rp);
             dist = sqrt(rp[0] * rp[0] + rp[1] * rp[1] + rp[2] * rp[2]);
-            gfx_textf(3, SCR_H - 38, C_TEXT, "%s galaxy", gals[under].name);
+            gfx_textf(3, SCR_H - 38, C_TEXT, "%s galaxy", gal_name(under));
         }
         fmt_dist_ly(buf, sizeof buf, dist);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_DIM, "%s", buf);

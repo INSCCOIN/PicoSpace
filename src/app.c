@@ -50,12 +50,30 @@ void app_set_view(int v) {
     }
 }
 
+/* ---------------- D-pad ----------------
+ * A tap of an arrow moves a little; holding it speeds up to full rate over
+ * about 0.7 s, so small corrections are easy on the PicoCalc's D-pad. */
+static float held_t[4];
+static void dpad_update(float dt) {
+    static const int K[4] = { K_LEFT, K_RIGHT, K_UP, K_DOWN };
+    for (int i = 0; i < 4; i++) held_t[i] = plat_held(K[i]) ? held_t[i] + dt : 0;
+}
+float dpad(int key) {
+    int i = key == K_LEFT ? 0 : key == K_RIGHT ? 1 : key == K_UP ? 2 : 3;
+    if (!plat_held(key)) return 0;
+    float t = (held_t[i] - 0.1f) / 0.6f;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return 0.15f + 0.85f * t * t * (3 - 2 * t);
+}
+
 /* ---------------- settings (F10) ---------------- */
 static int set_on, set_sel;
 static uint32_t set_seed0;
 static int set_ngal0;
-#define NSET 11
-static const int GAL_STEPS[] = { 48, 96, 128, 192, 256 };
+#define NSET 12
+static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512 };
+#define NSTEPS 7
 
 static void settings_key(int k) {
     int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -74,12 +92,13 @@ static void settings_key(int k) {
         case 8: S.autoenter = !S.autoenter; break;
         case 9: {
             int i = 0;
-            while (i < 4 && GAL_STEPS[i] < S.ngal) i++;
+            while (i < NSTEPS - 1 && GAL_STEPS[i] < S.ngal) i++;
             i += d;
-            S.ngal = GAL_STEPS[i < 0 ? 0 : i > 4 ? 4 : i];
+            S.ngal = GAL_STEPS[i < 0 ? 0 : i > NSTEPS - 1 ? NSTEPS - 1 : i];
             break;
         }
         case 10: S.pulsar = !S.pulsar; break;
+        case 11: S.gnames = !S.gnames; break;
         }
     settings_apply();
     if (k == K_ESC || k == K_F10) {
@@ -112,10 +131,11 @@ static void settings_draw(void) {
     snprintf(v[8], 16, "%s", ON[S.autoenter]);
     snprintf(v[9], 16, "%d", S.ngal);
     snprintf(v[10], 16, "%s", ON[S.pulsar]);
+    snprintf(v[11], 16, "%s", ON[S.gnames]);
     static const char *const L[NSET] = { "Universe seed", "Field of view", "Star brightness", "Milky Way glow",
                                          "HUD", "Frame rate", "Deep-sky objects", "Variable stars blink",
                                          "Enter system on arrival", "Galaxies in universe",
-                                         "Pulsar flashes" };
+                                         "Pulsar flashes", "Galaxy names on map" };
     int w = 270, h = 40 + NSET * 14 + 16, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
     gfx_fill(x, y, w, h, C_BLACK);
     gfx_line(x, y, x + w - 1, y, C_ACCENT);
@@ -166,6 +186,7 @@ void app_frame(void) {
      * being sent, and wait themselves; the other views draw straight away */
     if (A.view != V_SPACE && A.view != V_MAP) plat_wait();
     if (set_on || input_active()) A.dt = 0;          /* modal: the world pauses */
+    dpad_update(A.dt);
     static int over_last;
     int over_now = set_on || input_active() || toast_on() || A.perf;
     A.overlay = over_now || over_last;

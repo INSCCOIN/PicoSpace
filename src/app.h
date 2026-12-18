@@ -56,8 +56,9 @@ typedef struct {
     int bright;                    /* star brightness, quarter magnitudes -8..8 */
     int glow;                      /* Milky Way glow, percent */
     int hud, fps, dso, anim, autoenter;
-    int ngal;                      /* galaxies in the universe: 48..256 */
+    int ngal;                      /* galaxies in the universe: 48..512 */
     int pulsar;                    /* pulsars flash (off: they shine steadily) */
+    int gnames;                    /* galaxy names on the map */
 } settings_t;
 extern settings_t S;
 extern float focal;                /* from the field of view */
@@ -89,7 +90,8 @@ void name_set(const star_t *s, int body, const char *name);
 void screenshot(void);
 void toast(const char *fmt, ...);
 void ui_input(const char *title, const char *init, void (*done)(const char *));
-void universe_jump(int gal);       /* to another galaxy, at its outskirts */
+void universe_jump(int gal);
+float dpad(int key);               /* an arrow's speed: slow when tapped, full when held */       /* to another galaxy, at its outskirts */
 
 void app_init(uint32_t seed);
 void app_frame(void);

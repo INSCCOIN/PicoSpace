@@ -14,7 +14,7 @@
 #include "platform.h"
 #include "rng.h"
 
-settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0 };
+settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0, 1 };
 float focal = 160.0f / 0.70f;
 
 bookmark_t bms[MAX_BM];
@@ -141,6 +141,7 @@ static void set_line(char *l) {
     else if (!strcmp(l, "autoenter")) S.autoenter = v != 0;
     else if (!strcmp(l, "galaxies")) S.ngal = v < 48 ? 48 : v > NGAL_MAX ? NGAL_MAX : (int)v;
     else if (!strcmp(l, "pulsarflash")) S.pulsar = v != 0;
+    else if (!strcmp(l, "galaxynames")) S.gnames = v != 0;
 }
 
 int settings_save(void) {
@@ -148,8 +149,8 @@ int settings_save(void) {
     if (!f) return 0;
     char b[256];
     snprintf(b, sizeof b, "seed=%u\nfov=%d\nbrightness=%d\nglow=%d\nhud=%d\nfps=%d\ndeepsky=%d\nanimate=%d\nautoenter=%d\n"
-             "galaxies=%d\npulsarflash=%d\n",
-             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter, S.ngal, S.pulsar);
+             "galaxies=%d\npulsarflash=%d\ngalaxynames=%d\n",
+             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter, S.ngal, S.pulsar, S.gnames);
     int ok = write_str(f, b);
     return plat_fclose(f) && ok;
 }
@@ -257,7 +258,7 @@ void log_visit(const star_t *s, const system_t *sys) {
     snprintf(b, sizeof b, "%u %d %d %d %d %s | %s %s, %d planets%s%s | %s\n", (unsigned)galaxy_seed, (int)s->sx,
              (int)s->sy, (int)s->sz, s->idx, s->name, s->spec, star_kind_name(s->kind), sys->n,
              life == LIFE_COMPLEX ? ", complex life" : life ? ", microbial life" : "",
-             hab ? ", Earth-like world" : "", gals[cur_gal].name);
+             hab ? ", Earth-like world" : "", gal_name(cur_gal));
     void *f = plat_fopen("log.txt", 2);
     if (f) { write_str(f, b); plat_fclose(f); }
     toast(life == LIFE_COMPLEX ? "Discovered: life!" : "New system logged (%d)", nlog_total);
@@ -391,5 +392,5 @@ void universe_jump(int g) {
     A.cam.rt[0] = 0;  A.cam.rt[1] = 0; A.cam.rt[2] = 1;
     A.cam.speed = 0;
     A.has_target = 0; A.autopilot = 0;
-    toast("%s galaxy", gals[g].name);
+    toast("%s galaxy", gal_name(g));
 }

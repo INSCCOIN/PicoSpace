@@ -20,7 +20,7 @@ gpoint_t bg_pts[NBG];
 static int   n_arms;
 static double pitch_k, arm_rot;
 static char  arm_names[4][16];
-static char  gal_name[18];
+static char  home_name[18];
 static char  region_buf[40];
 
 /* ---------------- names ---------------- */
@@ -44,7 +44,7 @@ void make_name(uint64_t seed, char *out, int len) {
     if (out[0] >= 'a' && out[0] <= 'z') out[0] -= 32;
 }
 
-const char *galaxy_name(void) { return gal_name; }
+const char *galaxy_name(void) { return home_name; }
 
 /* ---------------- galaxy shape ---------------- */
 static inline double smooth(double a, double b, double x) {
@@ -362,11 +362,22 @@ void universe_init(uint32_t useed, int count) {
         } else g->x = g->y = g->z = 0;
         float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
         (void)st; (void)ph; (void)ct;      /* every disc lies in the shared X-Z plane, as its own model does */
-        float warm = rng_f(&r);
-        g->r = (uint8_t)(200 + 55 * warm); g->g = (uint8_t)(200 + 20 * warm); g->b = (uint8_t)(255 - 70 * warm);
-        make_name(mix64(g->seed + 999), g->name, 12);
+        (void)rng_f(&r);                  /* was the colour: keeps later galaxies where they were */
     }
     galaxy_enter(0);
+}
+
+const char *gal_name(int i) {
+    static char buf[4][14];
+    static int k;
+    char *b = buf[k = (k + 1) & 3];
+    make_name(mix64(gals[i].seed + 999), b, 12);     /* as galaxy_init names it */
+    return b;
+}
+
+void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) {
+    float warm = (float)(mix64(gals[i].seed * 3ull + 11) & 1023) / 1023.0f;
+    *r = (uint8_t)(200 + 55 * warm); *g = (uint8_t)(200 + 20 * warm); *b = (uint8_t)(255 - 70 * warm);
 }
 
 void galaxy_enter(int i) {
@@ -384,7 +395,7 @@ void galaxy_init(uint32_t seed) {
     arm_rot = rng_f(&r) * 2 * M_PI;
     arm_k = (float)pitch_k; arm_r0 = (float)arm_rot;
     for (int i = 0; i < 4; i++) make_name(mix64(seed + 100 + i), arm_names[i], 11);
-    make_name(mix64(seed + 999), gal_name, 12);
+    make_name(mix64(seed + 999), home_name, 12);
 
     int i = 0;
     while (i < NBG) {
