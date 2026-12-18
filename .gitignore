@@ -5,3 +5,4 @@ sdcard/
 !docs/screens/*.png
 platform/desktop/PicoSpace.exe
 data/
+platform/desktop/icon.o

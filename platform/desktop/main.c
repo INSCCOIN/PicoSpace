@@ -12,6 +12,7 @@
 #include "../../src/app.h"
 #include "../../src/platform.h"
 #include "../../src/gfx.h"
+#include "icon.h"
 
 static int headless;
 static uint32_t vclock;
@@ -373,6 +374,10 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
     win = SDL_CreateWindow("PicoSpace", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                            SDL_WINDOW_RESIZABLE);
+    {   /* the window and taskbar icon (the .exe's own icon comes from icon.rc) */
+        SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)icon_rgba, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
+        if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
+    }
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     SDL_GetRendererOutputSize(ren, &win_w, &win_h);
     gfx_resize(win_w, win_h);

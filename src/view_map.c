@@ -246,8 +246,9 @@ void map_frame(void) {
         sc_center(sc_x, sc_y, sc_z, c0);
         double ux = c0[0] + gal_x(cur_gal) + A.mx, uz = c0[2] + gal_z(cur_gal) + A.mz, uy = c0[1] + gal_y(cur_gal);
         int cx = (int)floor(ux / SC_CELL + 0.5), cy = (int)floor(uy / SC_CELL + 0.5), cz = (int)floor(uz / SC_CELL + 0.5);
-        int rr = (int)((CX > CY ? CX : CY) * 1.06f / A.mzoom / SC_CELL) + 1, ry;
-        if (rr > 18) rr = 18;
+        /* out to the screen's corners, so the whole window is filled */
+        int rr = (int)(sqrtf((float)(CX * CX + CY * CY)) / A.mzoom / SC_CELL) + 2, ry;
+        if (rr > 80) rr = 80;
         ry = rr > 8 ? 1 : rr > 2 ? 2 : rr;
         float best = 1e9f;
         for (int x = cx - rr; x <= cx + rr; x++)
@@ -259,7 +260,8 @@ void map_frame(void) {
                     float fd = ((x - cx) * (x - cx) + 6 * (y - cy) * (y - cy) + (z - cz) * (z - cz)) / ((rr + 0.5f) * (rr + 0.5f));
                     if (fd >= 1) continue;                          /* a soft round edge, not a box */
                     sc_color(x, y, z, &r, &g, &b);
-                    fd = 1 - fd * fd;
+                    fd = (1 - fd) / 0.12f;                          /* fade only at the rim, off screen */
+                    if (fd > 1) fd = 1;
                     r *= fd; g *= fd; b *= fd;
                     float hr = rad * hk;
                     if (hr < 1.0f) hr = 1.0f;
