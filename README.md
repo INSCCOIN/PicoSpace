@@ -7,9 +7,11 @@ planet, cluster, nebula and orbit is generated on the fly from a single seed, us
 astrophysics. The same seed always gives the same universe. Your bookmarks, the names you give to
 stars and planets, and your discovery log are kept on the SD card.
 
-| Free flight | Galaxy map | Star system | Close-up |
-|---|---|---|---|
-| Milky Way glow, real star colours | Spiral arms, jump anywhere | Kepler orbits, habitable zone | Lit, rotating globe + data sheet |
+| Free flight | Close-up | Superclusters |
+|---|---|---|
+| ![Free flight past an open cluster](docs/screens/cluster.png) | ![A ringed gas giant and its data sheet](docs/screens/planet.png) | ![The supercluster map](docs/screens/map_superclusters.png) |
+
+More screenshots of every view are in **[Demo.md](Demo.md)**.
 
 ## What is simulated
 
