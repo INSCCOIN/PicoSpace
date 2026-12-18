@@ -152,8 +152,11 @@ void system_gen(const star_t *s, system_t *sys) {
         }
         sys->n++;
     }
-    for (int i = 0; i < sys->n; i++)
-        snprintf(sys->p[i].name, sizeof sys->p[i].name, "%s %c", s->name, 'b' + i);
+    for (int i = 0; i < sys->n; i++) {
+        const char *o = name_hook ? name_hook(s->sx, s->sy, s->sz, s->idx, i + 1) : NULL;
+        if (o) snprintf(sys->p[i].name, sizeof sys->p[i].name, "%s", o);
+        else snprintf(sys->p[i].name, sizeof sys->p[i].name, "%s %c", s->name, 'b' + i);
+    }
 }
 
 void orbit_point(const planet_t *p, float E, float out[3]) {

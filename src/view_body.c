@@ -401,8 +401,10 @@ static void sheet_star(int y) {
     if (s->binary) snprintf(b, sizeof b, "Comp. %s %.3g AU", s->c_spec, s->c_sep);
     line2(y, a, C_TEXT, s->binary ? b : "Single star", C_TEXT); y += 12;
     snprintf(a, sizeof a, "%s", s->cat);
-    snprintf(b, sizeof b, "%.0f,%.0f,%.0f", s->x, s->y, s->z);
-    line2(y, a, C_DIM, b, C_DIM);
+    if (s->var == VAR_PULSAR) snprintf(b, sizeof b, "Pulsar, %.4g s", s->var_period * 86400.0f);
+    else if (s->var) snprintf(b, sizeof b, "%.18s %.3g d", var_name(s->var), s->var_period);
+    else snprintf(b, sizeof b, "%.0f,%.0f,%.0f", s->x, s->y, s->z);
+    line2(y, a, C_DIM, b, s->var ? C_WARN : C_DIM);
 }
 
 static void sheet_planet(int y) {
@@ -468,7 +470,7 @@ void body_frame(void) {
      * from frame to frame and is redrawn only when something else changes. */
     static int last_help;
     int bh = A.sel == 0 && A.star.kind == SK_BH, ns = A.sel == 0 && A.star.kind == SK_NS;
-    if (A.help != last_help || A.help || ns) body_dirty = 1;
+    if (A.help != last_help || A.help || ns || A.overlay) body_dirty = 1;
     last_help = A.help;
     if (!body_dirty) {
         if (!bh) {

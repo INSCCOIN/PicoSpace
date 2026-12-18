@@ -26,7 +26,12 @@ typedef struct {
     float   c_mass, c_lum, c_radius, c_temp, c_sep;  /* c_sep in AU */
     uint8_t c_kind, cr, cg, cb;
     char    c_spec[8];
+    /* variability (VAR_*); period in days */
+    uint8_t var;
+    float   var_period;
 } star_t;
+
+enum { VAR_NONE, VAR_CEPHEID, VAR_RRLYR, VAR_MIRA, VAR_ECLIPSE, VAR_PULSAR, VAR_FLARE };
 
 /* cheap point used to draw the galaxy from afar */
 typedef struct { int16_t x, y, z; uint16_t col; } gpoint_t;
@@ -45,3 +50,31 @@ const char *star_kind_name(int kind);
 const char *galaxy_name(void);
 void   make_name(uint64_t seed, char *out, int len);
 void   temp_color(float T, uint8_t *r, uint8_t *g, uint8_t *b);
+float  galaxy_arm(double x, double z);                       /* 1 on a spiral arm, ~0 between */
+
+/* variable stars: the change in log10 luminosity at phase t (0..1) */
+float  var_dlog(int var, float t);
+float  var_visual_period(const star_t *s);                   /* seconds, compressed for display */
+const char *var_name(int var);
+
+/* Name overrides chosen by the user: body 0 is the star, 1.. its planets.
+ * Set by the app; returns NULL when the object keeps its generated name. */
+extern const char *(*name_hook)(int32_t sx, int32_t sy, int32_t sz, int idx, int body);
+
+/* ---------------- the universe: other galaxies ----------------
+ * Positions are in ly in one frame shared by all galaxies; galaxy 0 sits at
+ * the origin. Each galaxy has its own seed and its own local coordinates (the
+ * camera's position is always local to the current galaxy). */
+#define NGAL 48
+typedef struct {
+    double x, y, z;
+    uint32_t seed;
+    float nx, ny, nz;              /* disc normal, for its look from afar */
+    uint8_t r, g, b;
+    char name[14];
+} galaxy_t;
+extern galaxy_t gals[NGAL];
+extern int cur_gal;
+extern uint32_t universe_seed;
+void universe_init(uint32_t useed);                           /* also enters galaxy 0 */
+void galaxy_enter(int i);

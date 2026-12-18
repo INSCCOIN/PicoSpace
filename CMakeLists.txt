@@ -14,8 +14,9 @@ set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
 file(GLOB APP_SRC ${CMAKE_CURRENT_LIST_DIR}/src/*.c)
-add_executable(picospace ${APP_SRC} platform/picocalc/main.c)
-target_include_directories(picospace PRIVATE src)
+add_executable(picospace ${APP_SRC} platform/picocalc/main.c platform/picocalc/sd_spi.c platform/picocalc/diskio.c
+               third_party/fatfs/ff.c third_party/fatfs/ffunicode.c)
+target_include_directories(picospace PRIVATE src platform/picocalc third_party/fatfs)
 target_compile_options(picospace PRIVATE -O2 -Wall -Wno-unused-parameter -Wno-format-truncation)
 target_link_libraries(picospace pico_stdlib hardware_spi hardware_i2c hardware_dma hardware_clocks hardware_vreg)
 pico_set_printf_implementation(picospace compiler)

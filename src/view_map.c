@@ -18,11 +18,11 @@ void map_enter(void) {
 void map_key(int k) {
     switch (k) {
     case '=': case '+': case 'z': A.mzoom *= 1.4f; break;
-    case '-': case 'x': A.mzoom /= 1.4f; break;
+    case '-': case '_': case 'x': A.mzoom /= 1.4f; break;
     case 'c': A.mx = A.cam.px; A.mz = A.cam.pz; break;
-    case 'n': case 'p':
-        galaxy_init(galaxy_seed + (k == 'n' ? 1 : -1));
-        A.has_target = 0;
+    case 'n': case 'p':                  /* the other galaxies of this universe */
+        universe_jump((cur_gal + (k == 'n' ? 1 : NGAL - 1)) % NGAL);
+        A.mx = A.cam.px; A.mz = A.cam.pz;
         break;
     case K_ENTER:
         A.cam.px = A.mx; A.cam.pz = A.mz; A.cam.py = 20;
@@ -43,7 +43,7 @@ static const char *const HELP[] = {
     "Z / X     zoom in / out  (also + / -)",
     "C         centre on your position",
     "ENTER     jump to the cursor",
-    "N / P     next / previous galaxy seed",
+    "N / P     jump to next / previous galaxy",
     "ESC / G   back to free flight",
     NULL
 };
@@ -93,7 +93,7 @@ void map_frame(void) {
 
     gfx_shade(0, 0, SCR_W, 15);
     gfx_textf(3, 2, C_ACCENT, "%s galaxy", galaxy_name());
-    gfx_textf(SCR_W - 3 - FONT_W * 10, 2, C_DIM, "seed %4u", (unsigned)galaxy_seed);
+    gfx_textf(SCR_W - 3 - FONT_W * 12, 2, C_DIM, "galaxy %2d/%d", cur_gal + 1, NGAL);
 
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
     gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));

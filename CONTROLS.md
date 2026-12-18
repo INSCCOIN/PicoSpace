@@ -2,6 +2,13 @@
 
 Press **H** (or F1) in any view to show that view's keys on screen. Press **P** in any view to show frame timing, broken down by stage (in milliseconds).
 
+In every view:
+
+| Key | Action |
+|---|---|
+| F5 | Screenshot, saved as `PicoSpace/shot_NNN.bmp` on the SD card |
+| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter); saved to `PicoSpace/settings.txt` |
+
 The PicoCalc's own **<** and **>** keys (screen brightness) are not used by PicoSpace.
 
 ## Free flight
@@ -10,13 +17,19 @@ The PicoCalc's own **<** and **>** keys (screen brightness) are not used by Pico
 |---|---|
 | Arrows | Turn (yaw and pitch) |
 | Q / E | Roll left / right |
-| + / - | Faster / slower (tap to double or halve; hold to keep changing) |
+| = / - | Faster / slower: a tap doubles or halves; hold to keep changing |
+| + / _ (Shift) | Coarse steps: ×10 / ÷10 |
 | Space | Stop |
 | TAB | Target the nearest stars (press again for the next one) |
-| ENTER | Fly to the star under the reticle or the target (autopilot); enter its system when close |
+| ENTER | Fly to what is under the reticle (a star, cluster, nebula or another galaxy) or to the target (autopilot); enter a star's system when close |
 | ESC | Clear the target and cancel the autopilot |
+| B | Bookmark this place (you can edit the name) |
+| N | Name the targeted star |
+| J | Journal: bookmarks and discoveries |
 | G | Galaxy map |
 | H | Help |
+
+The bottom line shows your speed and the time to reach the target (ETA).
 
 ## Star system
 
@@ -30,6 +43,9 @@ The PicoCalc's own **<** and **>** keys (screen brightness) are not used by Pico
 | - / + | Time slower / faster (real time up to 10 years per second) |
 | Space | Pause or resume time |
 | ENTER | Close-up of the selection |
+| N | Name the selected star or planet |
+| B | Bookmark this system |
+| J | Journal |
 | ESC | Back to free flight |
 | G | Galaxy map |
 
@@ -50,5 +66,20 @@ The PicoCalc's own **<** and **>** keys (screen brightness) are not used by Pico
 | Z / X (or + / -) | Zoom in / out |
 | C | Centre on your position |
 | ENTER | Jump to the cursor |
-| N / P | Next / previous galaxy seed |
+| N / P | Jump to the next / previous galaxy of this universe |
 | ESC / G | Back to free flight |
+
+## Journal
+
+| Key | Action |
+|---|---|
+| Left / Right (or TAB) | Bookmarks / Discoveries |
+| Up / Down | Choose |
+| ENTER | Go there |
+| D | Delete a bookmark |
+| ESC / J | Back to free flight |
+
+## Typing a name
+
+Type the name (Shift for capitals), BACKSPACE to delete, ENTER to save, ESC to cancel. Saving an
+empty name puts the generated name back.

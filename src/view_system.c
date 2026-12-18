@@ -34,6 +34,23 @@ void system_enter(const star_t *s) {
     A.el = 1.05f;
     A.zoom = 135.0f / sys_extent();
     A.help = 0;
+    log_visit(&A.star, &A.sys);
+}
+
+static void rename_done(const char *s) {
+    name_set(&A.star, A.sel, s);
+    star_gen(&A.star, A.star.sx, A.star.sy, A.star.sz, A.star.idx);
+    system_gen(&A.star, &A.sys);
+    if (A.has_target && A.tkind == T_STAR && A.target.seed == A.star.seed) A.target = A.star;
+    toast(s[0] ? "Named %s" : "Name reset", s);
+}
+
+static void bookmark_done(const char *s) {
+    /* the place just outside this star, where ESC would leave you */
+    double px = A.cam.px, py = A.cam.py, pz = A.cam.pz;
+    space_place_near(&A.star);
+    bookmark_add(s[0] ? s : A.star.name);
+    A.cam.px = px; A.cam.py = py; A.cam.pz = pz;
 }
 
 static void proj(const float *p, float *sx, float *sy) {
@@ -54,7 +71,7 @@ void system_key(int k) {
     switch (k) {
     case K_LEFT:  A.sel = (A.sel + n - 1) % n; break;
     case K_RIGHT: A.sel = (A.sel + 1) % n; break;
-    case '-': if (A.warp > 1) A.warp--; break;
+    case '-': case '_': if (A.warp > 1) A.warp--; break;
     case '+': case '=': if (A.warp < NWARP - 1) A.warp++; if (A.warp == 0) A.warp = 1; break;
     case ' ':
         if (A.warp) { saved_warp = A.warp; A.warp = 0; } else A.warp = saved_warp;
@@ -68,6 +85,12 @@ void system_key(int k) {
         app_set_view(V_SPACE);
         break;
     case 'g': app_set_view(V_MAP); break;
+    case 'j': app_set_view(V_JOURNAL); break;
+    case 'n':
+        ui_input(A.sel ? "Name this planet" : "Name this star", A.sel ? A.sys.p[A.sel - 1].name : A.star.name,
+                 rename_done);
+        break;
+    case 'b': ui_input("Bookmark this system as", A.star.name, bookmark_done); break;
     default: break;
     }
 }
@@ -150,7 +173,8 @@ static const char *const HELP[] = {
     "Space       pause time",
     "ENTER       close-up of selection",
     "ESC         back to free flight",
-    "G           galaxy map",
+    "N           name the selection",
+    "B bookmark  J journal  G galaxy map",
     NULL
 };
 

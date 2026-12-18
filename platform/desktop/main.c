@@ -33,6 +33,8 @@ static int map_sdl(SDL_Keycode s) {
     case SDLK_TAB: return K_TAB;
     case SDLK_BACKSPACE: return K_BS;
     case SDLK_F1: return K_F1;
+    case SDLK_F5: return K_F5;
+    case SDLK_F10: return K_F10;
     case SDLK_KP_PLUS: return '+';
     case SDLK_KP_MINUS: return '-';
     default: return (s > 0 && s < 128) ? (int)s : -1;
@@ -48,6 +50,11 @@ static void pump(void) {
             int k = map_sdl(e.key.keysym.sym);
             if (k < 0) continue;
             held[k & 255] = e.type == SDL_KEYDOWN;
+            if (e.key.keysym.mod & KMOD_SHIFT) {     /* as the PicoCalc: shifted characters */
+                if (k >= 'a' && k <= 'z') k -= 32;
+                else if (k == '=') k = '+';
+                else if (k == '-') k = '_';
+            }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) push_key(k);
             else if (e.type == SDL_KEYDOWN && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)) push_key(k);
         }
@@ -67,6 +74,25 @@ uint32_t plat_us(void) { return headless ? vclock * 1000u : (uint32_t)(SDL_GetPe
 void plat_wait(void) {}
 int plat_mhz(void) { return 0; }
 void plat_wait_rows(int y) { (void)y; }
+
+/* the SD card is a folder: sdcard/PicoSpace/ (--nosd to go without) */
+#include <sys/stat.h>
+static int no_sd;
+static void sd_path(char *b, const char *name) { snprintf(b, 512, "sdcard/PicoSpace/%s", name); }
+int plat_fs_ready(void) {
+    if (no_sd) return 0;
+    mkdir("sdcard", 0755); mkdir("sdcard/PicoSpace", 0755);
+    return 1;
+}
+void *plat_fopen(const char *name, int mode) {
+    if (!plat_fs_ready()) return NULL;
+    char p[512]; sd_path(p, name);
+    return fopen(p, mode == 2 ? "ab" : mode ? "wb" : "rb");
+}
+int plat_fwrite(void *f, const void *d, int n) { return (int)fwrite(d, 1, (size_t)n, f); }
+int plat_fread(void *f, void *d, int n) { return (int)fread(d, 1, (size_t)n, f); }
+int plat_fclose(void *f) { return fclose(f) == 0; }
+int plat_fremove(const char *name) { if (no_sd) return 0; char p[512]; sd_path(p, name); return remove(p) == 0; }
 
 void plat_present(const uint16_t *f) {
     last_fb = f;
@@ -126,7 +152,7 @@ static void save_png(const char *path, const uint16_t *f) {
 static int keyname(const char *s) {
     static const struct { const char *n; int k; } t[] = {
         {"up", K_UP}, {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"enter", K_ENTER},
-        {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}
+        {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}, {"f5", K_F5}, {"f10", K_F10}, {"bs", K_BS}
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcmp(s, t[i].n)) return t[i].k;
     return (unsigned char)s[0];
@@ -157,16 +183,19 @@ static void run_script(char *s) {
 
 /* print what the generator produces around the starting point */
 static void stats(uint32_t seed) {
+    if (!seed) seed = 1;
     static const char *pt[] = { "dwarf", "barren", "desert", "terran", "ocean", "ice", "lava", "venus",
                                 "icegiant", "gasgiant", "hotjup" };
     galaxy_init(seed);
     int nstar = 0, kinds[6] = { 0 }, cls[128] = { 0 }, ptype[PT__N] = { 0 }, nplan = 0, life = 0, cx = 0, bin = 0;
     star_t s; system_t sys;
+    int vars[8] = { 0 };
     for (int x = -6; x < 6; x++) for (int y = -2; y < 2; y++) for (int z = -6; z < 6; z++) {
         int sx = 1625 + x, sy = y, sz = 18 + z, n = sector_count(sx, sy, sz);
         for (int i = 0; i < n; i++) {
             star_gen(&s, sx, sy, sz, i);
             if (s.kind == SK_BH && kinds[SK_BH] == 0) printf("black hole: --goto %d %d %d %d\n", sx, sy, sz, i);
+            vars[s.var]++;
             nstar++; kinds[s.kind]++; cls[(unsigned char)s.spec[0]]++; bin += s.binary;
             system_gen(&s, &sys);
             for (int k = 0; k < sys.n; k++) {
@@ -178,6 +207,7 @@ static void stats(uint32_t seed) {
         }
     }
     printf("%d stars in %d ly^3, binaries %d\n", nstar, 12 * 4 * 12 * 16 * 16 * 16, bin);
+    printf("variable: cepheid %d rrlyr %d mira %d eclipsing %d pulsar %d flare %d\n", vars[1], vars[2], vars[3], vars[4], vars[5], vars[6]);
     printf("MS %d giant %d supergiant %d WD %d NS %d BH %d\n", kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[5]);
     printf("O%d B%d A%d F%d G%d K%d M%d\n", cls['O'], cls['B'], cls['A'], cls['F'], cls['G'], cls['K'], cls['M']);
     printf("%d planets (%.2f per star), life %d, complex %d\n", nplan, (float)nplan / nstar, life, cx);
@@ -193,6 +223,8 @@ static void bench_run(const char *name, int frames) {
     printf("%-22s %8.0f us/frame\n", name, (now_us() - t0) / frames);
 }
 static void bench(uint32_t seed) {
+    no_sd = 1;
+    if (!seed) seed = 1;
     headless = 1; vclock = 1000;
     app_init(seed);
     bench_run("space still", 60);
@@ -217,13 +249,18 @@ static void bench(uint32_t seed) {
 }
 
 int main(int argc, char **argv) {
-    uint32_t seed = 1;
+    uint32_t seed = 0;          /* 0: from settings.txt (default 1) */
     char *script = NULL;
     int go[4] = { 0, 0, 0, -1 };
+    double pos[3] = { 0, 0, 0 };
+    int near_type = -1; double near_dist = 3;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--goto") && i + 4 < argc) for (int k = 0; k < 4; k++) go[k] = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--nosd")) no_sd = 1;
+        else if (!strcmp(argv[i], "--pos") && i + 3 < argc) for (int k = 0; k < 3; k++) pos[k] = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--near") && i + 2 < argc) { near_type = atoi(argv[++i]); near_dist = atof(argv[++i]); }
         else if (!strcmp(argv[i], "--bench")) { bench(seed); return 0; }
         else if (!strcmp(argv[i], "--stats")) { stats(seed); return 0; }
     }
@@ -237,6 +274,23 @@ int main(int argc, char **argv) {
             A.view = V_SYSTEM;
             system_enter(&s);
         }
+        if (near_type >= 0) {           /* --near TYPE: start looking at the nearest deep-sky object of a type */
+            dso_t d[64], best; double bd = 1e30;
+            for (int x = 20; x <= 32; x++) for (int z = -6; z <= 6; z++) {
+                int n = dso_cell(x, z, d, 64);
+                for (int i = 0; i < n; i++) {
+                    if (d[i].type != near_type) continue;
+                    double dx = d[i].x - A.cam.px, dz = d[i].z - A.cam.pz;
+                    if (dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; best = d[i]; }
+                }
+            }
+            if (bd < 1e30) {
+                double k = best.radius * near_dist;
+                A.cam.px = best.x + k; A.cam.py = best.y; A.cam.pz = best.z;
+                printf("near %s r=%.1f\n", dso_type_name(best.type), best.radius);
+            }
+        }
+        if (pos[0] != 0) { A.cam.px = pos[0]; A.cam.py = pos[1]; A.cam.pz = pos[2]; }
         run_script(script);
         return 0;
     }

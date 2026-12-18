@@ -3,8 +3,10 @@
 #include <stdint.h>
 #include "universe.h"
 #include "system.h"
+#include "deepsky.h"
 
-enum { V_SPACE, V_SYSTEM, V_BODY, V_MAP };
+enum { V_SPACE, V_SYSTEM, V_BODY, V_MAP, V_JOURNAL };
+enum { T_STAR, T_DSO, T_GALAXY };
 
 /* One block of RAM shared by whichever view is active (the device has 520 KB). */
 #define ARENA_BYTES (164 * 1024)
@@ -22,11 +24,14 @@ typedef struct {
     float fps;
     int help;
     int perf;                      /* timing overlay */
+    int overlay;                   /* a menu, toast or box is over the view (now or last frame) */
     camera_t cam;
 
-    /* space view: target star */
-    int has_target, autopilot;
+    /* space view: the target, a star, deep-sky object or galaxy */
+    int has_target, autopilot, tkind;
     star_t target;
+    dso_t tdso;
+    int tgal;
 
     /* the system being visited */
     star_t star;
@@ -42,6 +47,46 @@ typedef struct {
 } app_t;
 
 extern app_t A;
+
+/* settings, kept in PicoSpace/settings.txt (F10) */
+typedef struct {
+    uint32_t seed;                 /* universe seed */
+    int fov;                       /* degrees */
+    int bright;                    /* star brightness, quarter magnitudes -8..8 */
+    int glow;                      /* Milky Way glow, percent */
+    int hud, fps, dso, anim, autoenter;
+} settings_t;
+extern settings_t S;
+extern float focal;                /* from the field of view */
+void settings_apply(void);
+
+/* the SD card store: bookmarks, names, the discovery log, screenshots */
+typedef struct {
+    uint32_t useed; int gal;
+    double x, y, z;
+    char name[24];
+} bookmark_t;
+typedef struct {
+    uint32_t gseed; int32_t sx, sy, sz; int16_t idx, body;
+    char name[24];
+} entry_t;                         /* a discovery (body 0 star) or a user's name */
+#define MAX_BM   64
+#define MAX_LOG  100
+extern bookmark_t bms[MAX_BM];
+extern int nbm;
+extern entry_t logs[MAX_LOG];
+extern int nlog, nlog_total;
+void store_load(void);
+void bookmark_add(const char *name);
+void bookmark_del(int i);
+void bookmark_go(int i);
+void log_visit(const star_t *s, const system_t *sys);  /* first visits go in the log */
+void log_go(int i);
+void name_set(const star_t *s, int body, const char *name);
+void screenshot(void);
+void toast(const char *fmt, ...);
+void ui_input(const char *title, const char *init, void (*done)(const char *));
+void universe_jump(int gal);       /* to another galaxy, at its outskirts */
 
 void app_init(uint32_t seed);
 void app_frame(void);
@@ -65,6 +110,10 @@ void body_frame(void);
 void map_enter(void);
 void map_key(int k);
 void map_frame(void);
+
+void journal_enter(void);
+void journal_key(int k);
+void journal_frame(void);
 
 void hud_help(const char *const *lines);
 void fmt_dist_ly(char *buf, int len, double ly);

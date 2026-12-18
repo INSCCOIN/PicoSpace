@@ -3,12 +3,17 @@
 #include <string.h>
 #include "universe.h"
 #include "rng.h"
+#include "deepsky.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 
 uint32_t galaxy_seed;
+const char *(*name_hook)(int32_t sx, int32_t sy, int32_t sz, int idx, int body);
+galaxy_t gals[NGAL];
+int cur_gal;
+uint32_t universe_seed;
 gpoint_t bg_pts[NBG];
 
 static int   n_arms;
@@ -65,6 +70,8 @@ static float arm_strength(double xd, double zd, int *idx) {
     }
     return expf(-(f * f) * 41.3223f);            /* 1 / (2 * 0.11^2) */
 }
+
+float galaxy_arm(double x, double z) { return arm_strength(x, z, NULL); }
 
 static float arm_factor(double x, double z, float r) {
     float w = (float)smooth(3000, 9000, r);
@@ -267,6 +274,22 @@ static void star_core(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx, rn
         else temp_color(c.temp, &s->cr, &s->cg, &s->cb);
     }
     *rp = r;
+
+    /* variability, from a separate stream so nothing above changes */
+    rng_t v = { s->seed ^ 0x7A11AB1Eull };
+    float u = rng_f(&v);
+    if (s->kind == SK_NS) {
+        if (u < 0.7f) { s->var = VAR_PULSAR; s->var_period = rng_log(&v, 0.0015f, 4.0f) / 86400.0f; }
+    } else if ((s->kind == SK_GIANT || s->kind == SK_SUPERGIANT) && s->temp < 3600) {
+        if (u < 0.3f) { s->var = VAR_MIRA; s->var_period = rng_range(&v, 80, 600); }
+    } else if (s->kind == SK_SUPERGIANT || (s->kind == SK_GIANT && s->mass > 3)) {
+        if (u < 0.35f) { s->var = VAR_CEPHEID; s->var_period = rng_log(&v, 1, 60); }
+    } else if (s->kind == SK_GIANT && s->mass < 1.2f && age > 9) {
+        if (u < 0.2f) { s->var = VAR_RRLYR; s->var_period = rng_range(&v, 0.3f, 0.9f); }
+    } else if (s->kind == SK_MS && s->mass < 0.45f) {
+        if (u < 0.06f) { s->var = VAR_FLARE; s->var_period = rng_log(&v, 0.5f, 6); }
+    }
+    if (!s->var && s->binary && rng_f(&v) < 0.05f) { s->var = VAR_ECLIPSE; s->var_period = rng_log(&v, 0.4f, 30); }
 }
 
 void star_gen_lite(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
@@ -288,11 +311,72 @@ void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
     snprintf(s->cat, sizeof s->cat, "PSC %05u-%d", (unsigned)catnum, idx);
     if (s->lum > 5 || rng_u32(&r) % 4 == 0) make_name(s->seed, s->name, 12);
     else strcpy(s->name, s->cat);
+    const char *o = name_hook ? name_hook(sx, sy, sz, idx, 0) : NULL;
+    if (o) snprintf(s->name, sizeof s->name, "%s", o);
+}
+
+/* ---------------- variable stars ---------------- */
+const char *var_name(int v) {
+    static const char *const N[] = { "", "Cepheid variable", "RR Lyrae variable", "Mira variable",
+                                     "Eclipsing binary", "Pulsar", "Flare star" };
+    return v >= 0 && v <= VAR_FLARE ? N[v] : "";
+}
+
+float var_visual_period(const star_t *s) {
+    if (s->var == VAR_PULSAR) {
+        float p = s->var_period * 86400.0f;
+        return p < 0.2f ? 0.2f : p > 4 ? 4 : p;
+    }
+    return 1.2f + 1.4f * log10f(s->var_period + 1);
+}
+
+float var_dlog(int var, float t) {
+    switch (var) {
+    case VAR_CEPHEID: return 0.35f * (t < 0.15f ? -0.5f + t / 0.15f : 0.5f - (t - 0.15f) / 0.85f);
+    case VAR_RRLYR:   return 0.3f * (t < 0.1f ? -0.5f + t / 0.1f : 0.5f - (t - 0.1f) / 0.9f);
+    case VAR_MIRA:    return 0.5f * sinf(t * 6.2831853f);
+    case VAR_ECLIPSE: {
+        float d = fabsf(t - 0.04f), e = fabsf(t - 0.54f);
+        return d < 0.04f ? -0.4f * (1 - d / 0.04f) : e < 0.04f ? -0.12f * (1 - e / 0.04f) : 0;
+    }
+    case VAR_PULSAR:  return t < 0.08f ? 5.5f : -1.0f;     /* the beam sweeps past */
+    case VAR_FLARE:   return t < 0.06f ? 1.3f * (1 - t / 0.06f) : 0;
+    default: return 0;
+    }
+}
+
+/* ---------------- the universe ---------------- */
+void universe_init(uint32_t useed) {
+    universe_seed = useed;
+    rng_t r = { mix64(useed * 104729ull + 77) };
+    for (int i = 0; i < NGAL; i++) {
+        galaxy_t *g = &gals[i];
+        g->seed = i ? (uint32_t)mix64(((uint64_t)useed << 8) + (uint64_t)i) : useed;
+        if (i) {
+            /* a few close neighbours, the rest up to ~9 Mly away */
+            double d = i < 4 ? rng_range(&r, 0.35e6f, 1.2e6f) : rng_log(&r, 1.2e6f, 9e6f);
+            float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
+            g->x = d * st * cosf(ph); g->y = d * ct; g->z = d * st * sinf(ph);
+        } else g->x = g->y = g->z = 0;
+        float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
+        (void)st; (void)ph; (void)ct;      /* every disc lies in the shared X-Z plane, as its own model does */
+        g->nx = 0; g->ny = 1; g->nz = 0;
+        float warm = rng_f(&r);
+        g->r = (uint8_t)(200 + 55 * warm); g->g = (uint8_t)(200 + 20 * warm); g->b = (uint8_t)(255 - 70 * warm);
+        make_name(mix64(g->seed + 999), g->name, 12);
+    }
+    galaxy_enter(0);
+}
+
+void galaxy_enter(int i) {
+    cur_gal = i;
+    galaxy_init(gals[i].seed);
 }
 
 /* ---------------- whole galaxy ---------------- */
 void galaxy_init(uint32_t seed) {
     galaxy_seed = seed;
+    dso_init(seed);
     rng_t r = { mix64(seed * 7919ull + 1) };
     n_arms = 2 + (int)(rng_u32(&r) % 3);
     pitch_k = 1.0 / tan(rng_range(&r, 11.0f, 19.0f) * M_PI / 180.0);

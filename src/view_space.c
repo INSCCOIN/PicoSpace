@@ -9,16 +9,22 @@
 #include "gfx.h"
 #include "platform.h"
 #include "prof.h"
+#include "rng.h"
 
 #define CACHE_R    2                     /* sectors each side of the camera */
 #define CACHE_MAX  2000
 #define HAZE_W     80
-#define FOCAL      (160.0f / 0.70f)      /* ~70 degree field of view */
+#define FOCAL      focal                 /* from the field of view setting */
 #define C_LY_S     31557600.0            /* 1 ly/s in units of c */
+#define NEAR_US    4000                  /* time per frame for new nearby sectors */
+#define FAR_US     2500                  /* ...and for the bright distant stars */
+#define MAX_SPEED  1.0e6                 /* ly/s, enough to cross to other galaxies */
+#define GAL_ENTER  80000.0               /* ly from another galaxy's centre: you are in it */
 
 typedef struct {
-    float x, y, z;                       /* relative to the cache origin */
-    float lum;
+    float x, y, z;                       /* relative to the list's origin */
+    uint16_t llum;                       /* (log10 L + 6) * 4000 */
+    uint8_t var, vph;                    /* variability: type | period code << 3, phase */
     uint8_t r, g, b, kind;
     int8_t dx, dy, dz;
     uint8_t idx;
@@ -29,8 +35,13 @@ static uint16_t *haze_mem;
 static int ncache, cache_ok, cache_gen;
 static int32_t csx, csy, csz;            /* sector the cache is centred on */
 static double cox, coy, coz;             /* cache origin, ly */
-static int under = -1;                   /* star under the reticle */
-static int under_far;                    /* ...and which list it is in */
+static uint8_t done[125];                /* which sectors of the cube are in the cache */
+static int8_t oid[5][5][5];              /* sector offset -> index in order[] */
+
+enum { U_NEAR, U_FAR, U_DSO, U_GAL };
+static int under = -1;                   /* what is under the reticle */
+static int under_kind;
+static dso_t under_d;
 
 /* Luminous stars further out (up to FAR_R sectors), so the sky has its bright
  * stars. Rebuilt a slice per frame into a second list when the camera moves. */
@@ -38,10 +49,17 @@ static int under_far;                    /* ...and which list it is in */
 #define FAR_N    (2 * FAR_R + 1)
 #define FAR_MAX  1200
 #define FAR_LUM  1.0f
-#define FAR_STEP 160                     /* sectors scanned per frame */
+#define FAR_PER  24                      /* the first stars of each sector only */
 static cstar_t *far_live, *far_build;
 static int nfar, nbuild, build_pos = -1;
 static int32_t fsx, fsy, fsz, bsx, bsy, bsz;
+
+/* deep-sky objects in the 7x7 cells of 1000 ly around the camera */
+#define DSO_MAX 160
+#define DSO_R   3
+static dso_t dsl[DSO_MAX];
+static int ndsl, dso_ok;
+static int32_t dcx, dcz;
 
 /* pin-points along the Milky Way, found while the last frame is still being
  * sent to the screen and drawn once it has gone */
@@ -58,55 +76,110 @@ static void build_order(void) {
         for (int x = -CACHE_R; x <= CACHE_R; x++)
             for (int y = -CACHE_R; y <= CACHE_R; y++)
                 for (int z = -CACHE_R; z <= CACHE_R; z++)
-                    if (x * x + y * y + z * z == d) { order[n][0] = x; order[n][1] = y; order[n][2] = z; n++; }
+                    if (x * x + y * y + z * z == d) {
+                        order[n][0] = x; order[n][1] = y; order[n][2] = z;
+                        oid[x + CACHE_R][y + CACHE_R][z + CACHE_R] = (int8_t)n;
+                        n++;
+                    }
 }
 
-static void cache_fill(void) {
-    star_t s;
-    ncache = 0;
-    cox = csx * SECTOR_LY; coy = csy * SECTOR_LY; coz = csz * SECTOR_LY;
-    for (int o = 0; o < 125 && ncache < CACHE_MAX; o++) {
-        int32_t sx = csx + order[o][0], sy = csy + order[o][1], sz = csz + order[o][2];
-        int n = sector_count(sx, sy, sz);
-        for (int i = 0; i < n && ncache < CACHE_MAX; i++) {
-            star_gen_lite(&s, sx, sy, sz, i);
-            cstar_t *c = &cache[ncache++];
-            c->x = (float)(s.x - cox); c->y = (float)(s.y - coy); c->z = (float)(s.z - coz);
-            c->lum = s.lum + (s.binary ? s.c_lum : 0);
-            c->r = s.r; c->g = s.g; c->b = s.b; c->kind = s.kind;
-            c->dx = order[o][0]; c->dy = order[o][1]; c->dz = order[o][2];
-            c->idx = (uint8_t)i;
-        }
+/* variable stars blink with a compressed period: 0.15 s * 1.15^code */
+static float vrate[32];
+static void pack(cstar_t *c, const star_t *s) {
+    float L = s->lum + (s->binary ? s->c_lum : 0);
+    float v = L > 0 ? (log10f(L) + 6) * 4000 : 0;
+    c->llum = (uint16_t)(v < 1 ? (L > 0 ? 1 : 0) : v > 65535 ? 65535 : v);
+    c->r = s->r; c->g = s->g; c->b = s->b; c->kind = s->kind;
+    c->var = 0; c->vph = (uint8_t)(s->seed >> 40);
+    if (s->var) {
+        int code = (int)(logf(var_visual_period(s) / 0.15f) / logf(1.15f) + 0.5f);
+        c->var = (uint8_t)(s->var | (code < 0 ? 0 : code > 31 ? 31 : code) << 3);
     }
-    cache_ok = 1;
-    cache_gen++;
+}
+
+static void gen_sector(int o) {
+    star_t s;
+    int32_t sx = csx + order[o][0], sy = csy + order[o][1], sz = csz + order[o][2];
+    int n = sector_count(sx, sy, sz);
+    for (int i = 0; i < n && ncache < CACHE_MAX; i++) {
+        star_gen_lite(&s, sx, sy, sz, i);
+        cstar_t *c = &cache[ncache++];
+        c->x = (float)(s.x - cox); c->y = (float)(s.y - coy); c->z = (float)(s.z - coz);
+        pack(c, &s);
+        c->dx = order[o][0]; c->dy = order[o][1]; c->dz = order[o][2];
+        c->idx = (uint8_t)i;
+    }
+}
+
+/* The camera moved into a neighbouring sector: keep the stars still inside
+ * the cube, re-centred, and leave only the new face of sectors to generate. */
+static void cache_shift(int ex, int ey, int ez) {
+    float fx = (float)(ex * SECTOR_LY), fy = (float)(ey * SECTOR_LY), fz = (float)(ez * SECTOR_LY);
+    int n = 0;
+    for (int i = 0; i < ncache; i++) {
+        cstar_t c = cache[i];
+        int nx = c.dx - ex, ny = c.dy - ey, nz = c.dz - ez;
+        if (abs(nx) > CACHE_R || abs(ny) > CACHE_R || abs(nz) > CACHE_R) continue;
+        c.dx = (int8_t)nx; c.dy = (int8_t)ny; c.dz = (int8_t)nz;
+        c.x -= fx; c.y -= fy; c.z -= fz;
+        cache[n++] = c;
+    }
+    ncache = n;
+    uint8_t nd[125];
+    for (int o = 0; o < 125; o++) {
+        int x = order[o][0] + ex, y = order[o][1] + ey, z = order[o][2] + ez;
+        nd[o] = abs(x) <= CACHE_R && abs(y) <= CACHE_R && abs(z) <= CACHE_R
+                    ? done[oid[x + CACHE_R][y + CACHE_R][z + CACHE_R]] : 0;
+    }
+    memcpy(done, nd, sizeof done);
 }
 
 static void cache_update(void) {
     int32_t sx = (int32_t)floor(A.cam.px / SECTOR_LY), sy = (int32_t)floor(A.cam.py / SECTOR_LY),
             sz = (int32_t)floor(A.cam.pz / SECTOR_LY);
-    if (!cache_ok || sx != csx || sy != csy || sz != csz) {
-        csx = sx; csy = sy; csz = sz;
-        cache_fill();
+    int changed = 0;
+    if (!cache_ok || abs(sx - csx) > CACHE_R || abs(sy - csy) > CACHE_R || abs(sz - csz) > CACHE_R) {
+        ncache = 0;
+        memset(done, 0, sizeof done);
+        cache_ok = 1;
+        changed = 1;
+    } else if (sx != csx || sy != csy || sz != csz) {
+        cache_shift(sx - csx, sy - csy, sz - csz);
+        changed = 1;
     }
+    csx = sx; csy = sy; csz = sz;
+    cox = csx * SECTOR_LY; coy = csy * SECTOR_LY; coz = csz * SECTOR_LY;
+    /* new sectors nearest first, as many as fit in the time budget */
+    uint32_t t0 = plat_us();
+    for (int o = 0; o < 125; o++) {
+        if (done[o]) continue;
+        if (changed && plat_us() - t0 > NEAR_US) break;
+        gen_sector(o);
+        done[o] = 1;
+        changed = 1;
+    }
+    if (changed) cache_gen++;
 }
 
-static void far_step(int budget) {
+static void far_step(int all) {
     star_t s;
     double ox = bsx * SECTOR_LY, oy = bsy * SECTOR_LY, oz = bsz * SECTOR_LY;
-    while (build_pos >= 0 && budget-- > 0) {
+    uint32_t t0 = plat_us();
+    int steps = 0;
+    while (build_pos >= 0 && (all || steps < 8 || (plat_us() - t0 < FAR_US && steps < 600))) {
+        steps++;
         int p = build_pos++;
         int dx = p % FAR_N - FAR_R, dy = (p / FAR_N) % FAR_N - FAR_R, dz = p / (FAR_N * FAR_N) - FAR_R;
         int32_t sx = bsx + dx, sy = bsy + dy, sz = bsz + dz;
         int n = sector_count(sx, sy, sz);
+        if (n > FAR_PER) n = FAR_PER;
         for (int i = 0; i < n && nbuild < FAR_MAX; i++) {
             star_gen_lite(&s, sx, sy, sz, i);
             float lum = s.lum + (s.binary ? s.c_lum : 0);
-            if (lum < FAR_LUM) continue;
+            if (lum < FAR_LUM && s.var != VAR_PULSAR) continue;
             cstar_t *c = &far_build[nbuild++];
             c->x = (float)(s.x - ox); c->y = (float)(s.y - oy); c->z = (float)(s.z - oz);
-            c->lum = lum;
-            c->r = s.r; c->g = s.g; c->b = s.b; c->kind = s.kind;
+            pack(c, &s);
             c->dx = (int8_t)dx; c->dy = (int8_t)dy; c->dz = (int8_t)dz;
             c->idx = (uint8_t)i;
         }
@@ -126,7 +199,16 @@ static void far_update(int all) {
         nbuild = 0;
         build_pos = 0;
     }
-    far_step(all ? FAR_N * FAR_N * FAR_N : FAR_STEP);
+    far_step(all);
+}
+
+static void dso_update(void) {
+    int32_t cx = (int32_t)floor(A.cam.px / DSO_CELL), cz = (int32_t)floor(A.cam.pz / DSO_CELL);
+    if (dso_ok && cx == dcx && cz == dcz) return;
+    dcx = cx; dcz = cz; dso_ok = 1;
+    ndsl = 0;
+    for (int x = -DSO_R; x <= DSO_R; x++)
+        for (int z = -DSO_R; z <= DSO_R; z++) ndsl += dso_cell(cx + x, cz + z, dsl + ndsl, DSO_MAX - ndsl);
 }
 
 static void cache_star(int i, star_t *s) {
@@ -140,17 +222,25 @@ static void sel_star(int far, int i, star_t *s) {
     star_gen(s, fsx + c->dx, fsy + c->dy, fsz + c->dz, c->idx);
 }
 
+static void reset_lists(void) {
+    nfar = -1;
+    build_pos = -1;
+    cache_ok = 0;
+    dso_ok = 0;
+    under = -1;
+}
+
 void space_enter(void) {
     if (!order[1][0] && !order[1][1] && !order[1][2]) build_order();
+    if (!vrate[0]) for (int i = 0; i < 32; i++) vrate[i] = 1.0f / (0.15f * powf(1.15f, (float)i));
     cache = (cstar_t *)arena;
     haze_mem = (uint16_t *)(arena + CACHE_MAX * sizeof(cstar_t));
     far_live = (cstar_t *)((uint8_t *)haze_mem + HAZE_W * HAZE_W * 3 * 2);
     far_build = far_live + FAR_MAX;
     grain = (grain_t *)(far_build + FAR_MAX);
-    nfar = -1;
-    build_pos = -1;
-    cache_ok = 0;
-    under = -1;
+    _Static_assert(CACHE_MAX * sizeof(cstar_t) + HAZE_W * HAZE_W * 6 + 2 * FAR_MAX * sizeof(cstar_t) +
+                   GRAIN_MAX * sizeof(grain_t) <= ARENA_BYTES, "free flight does not fit the arena");
+    reset_lists();
 }
 
 void space_place_near(const star_t *s) {
@@ -194,23 +284,91 @@ static void yaw(float a)   { rot2(A.cam.fw, A.cam.rt, a); }
 static void pitch(float a) { rot2(A.cam.fw, A.cam.up, a); }
 static void roll(float a)  { rot2(A.cam.rt, A.cam.up, a); }
 
-/* ---------------- input ---------------- */
-static void lock_target(int far, int i) {
-    sel_star(far, i, &A.target);
-    A.has_target = 1;
+/* ---------------- targets ---------------- */
+static void gal_rel(int i, double *o) {           /* galaxy i relative to the camera */
+    o[0] = gals[i].x - gals[cur_gal].x - A.cam.px;
+    o[1] = gals[i].y - gals[cur_gal].y - A.cam.py;
+    o[2] = gals[i].z - gals[cur_gal].z - A.cam.pz;
+}
+
+static void target_pos(double *t) {
+    if (A.tkind == T_STAR) { t[0] = A.target.x; t[1] = A.target.y; t[2] = A.target.z; }
+    else if (A.tkind == T_DSO) { t[0] = A.tdso.x; t[1] = A.tdso.y; t[2] = A.tdso.z; }
+    else {
+        gal_rel(A.tgal, t);
+        t[0] += A.cam.px; t[1] += A.cam.py; t[2] += A.cam.pz;
+    }
 }
 
 static double target_dist(void) {
-    double dx = A.target.x - A.cam.px, dy = A.target.y - A.cam.py, dz = A.target.z - A.cam.pz;
+    double t[3];
+    target_pos(t);
+    double dx = t[0] - A.cam.px, dy = t[1] - A.cam.py, dz = t[2] - A.cam.pz;
     return sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+static double arrive_dist(void) {                 /* where the autopilot stops */
+    if (A.tkind == T_STAR) return 0.003;
+    if (A.tkind == T_DSO) return A.tdso.radius * (A.tdso.type == DSO_EMIS ? 0.8 : 2.0);
+    return GAL_ENTER * 0.98;
+}
+
+static void lock_under(void) {
+    if (under < 0) return;
+    if (under_kind == U_DSO) { A.tdso = under_d; A.tkind = T_DSO; }
+    else if (under_kind == U_GAL) { A.tgal = under; A.tkind = T_GALAXY; }
+    else { sel_star(under_kind == U_FAR, under, &A.target); A.tkind = T_STAR; }
+    A.has_target = 1;
+}
+
+static void target_name(char *b, int n) {
+    if (A.tkind == T_STAR) snprintf(b, n, "%s", A.target.name);
+    else if (A.tkind == T_DSO) dso_name(&A.tdso, b, n);
+    else snprintf(b, n, "%s galaxy", gals[A.tgal].name);
+}
+
+/* Crossing into another galaxy: its seed takes over, and the camera's
+ * position is re-expressed in its coordinates. */
+static void galaxy_check(void) {
+    for (int i = 0; i < NGAL; i++) {
+        if (i == cur_gal) continue;
+        double r[3];
+        gal_rel(i, r);
+        if (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] > GAL_ENTER * GAL_ENTER) continue;
+        A.cam.px = -r[0]; A.cam.py = -r[1]; A.cam.pz = -r[2];
+        int was_target = A.has_target && A.tkind == T_GALAXY && A.tgal == i;
+        galaxy_enter(i);
+        reset_lists();
+        if (was_target || A.has_target) { A.has_target = 0; A.autopilot = 0; }
+        if (was_target) A.cam.speed = 0;
+        toast("Entering the %s galaxy", gals[i].name);
+        return;
+    }
+}
+
+/* ---------------- input ---------------- */
+static void rename_done(const char *s) {
+    name_set(&A.target, 0, s);
+    star_gen(&A.target, A.target.sx, A.target.sy, A.target.sz, A.target.idx);
+    cache_gen++;
+    toast(s[0] ? "Named %s" : "Name reset: %s", A.target.name);
+}
+
+static void bookmark_done(const char *s) { bookmark_add(s[0] ? s : "Bookmark"); }
+
+static void speed_mul(double f) {
+    A.autopilot = 0;
+    A.cam.speed = A.cam.speed < 1e-7 ? (f > 1 ? 1e-7 * f / 2 : 0) : A.cam.speed * f;
+    if (A.cam.speed > MAX_SPEED) A.cam.speed = MAX_SPEED;
+    if (A.cam.speed < 1e-7) A.cam.speed = 0;
 }
 
 void space_key(int k) {
     switch (k) {
     case K_ENTER:
-        if (!A.has_target && under >= 0) lock_target(under_far, under);
+        if (!A.has_target) lock_under();
         if (A.has_target) {
-            if (target_dist() < 0.05) { A.view = V_SYSTEM; system_enter(&A.target); }
+            if (A.tkind == T_STAR && target_dist() < 0.05) { A.view = V_SYSTEM; system_enter(&A.target); }
             else A.autopilot = 1;
         }
         break;
@@ -229,21 +387,31 @@ void space_key(int k) {
             while (j > 0 && bd[j - 1] > d) { bd[j] = bd[j - 1]; best[j] = best[j - 1]; j--; }
             bd[j] = d; best[j] = i;
         }
-        if (nb) { nth = (nth + 1) % nb; lock_target(0, best[nth]); A.autopilot = 0; }
+        if (nb) {
+            nth = (nth + 1) % nb;
+            cache_star(best[nth], &A.target);
+            A.tkind = T_STAR; A.has_target = 1; A.autopilot = 0;
+        }
         break;
     }
     case K_ESC: A.has_target = 0; A.autopilot = 0; break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
-    case '+': case '=':                  /* a tap steps the speed; holding keeps accelerating */
-        A.autopilot = 0;
-        A.cam.speed = A.cam.speed < 1e-7 ? 1e-7 : A.cam.speed * 2;
-        if (A.cam.speed > 5000) A.cam.speed = 5000;
+    case '=': speed_mul(2); break;                /* holding it keeps accelerating */
+    case '-': speed_mul(0.5); break;
+    case '+': speed_mul(10); break;               /* shift: coarse steps */
+    case '_': speed_mul(0.1); break;
+    case 'b': {
+        char def[24];
+        if (A.has_target) target_name(def, sizeof def);
+        else snprintf(def, sizeof def, "%s", galaxy_region(A.cam.px, A.cam.py, A.cam.pz));
+        ui_input("Bookmark this place as", def, bookmark_done);
         break;
-    case '-':
-        A.autopilot = 0;
-        A.cam.speed /= 2;
-        if (A.cam.speed < 1e-7) A.cam.speed = 0;
+    }
+    case 'n':
+        if (A.has_target && A.tkind == T_STAR) ui_input("Name this star", A.target.name, rename_done);
+        else toast("Target a star to name it");
         break;
+    case 'j': app_set_view(V_JOURNAL); break;
     case 'g': app_set_view(V_MAP); break;
     default: break;
     }
@@ -271,12 +439,12 @@ static void update(float dt) {
     if (plat_held(K_DOWN))  { pitch(-turn); manual = 1; }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
-    if (plat_held('+') || plat_held('=')) {
+    if (dt > 0 && plat_held('=')) {
         A.autopilot = 0;
         A.cam.speed = (A.cam.speed < 1e-7 ? 1e-7 : A.cam.speed) * pow(5.0, dt);
-        if (A.cam.speed > 5000) A.cam.speed = 5000;
+        if (A.cam.speed > MAX_SPEED) A.cam.speed = MAX_SPEED;
     }
-    if (plat_held('-')) {
+    if (dt > 0 && plat_held('-')) {
         A.autopilot = 0;
         A.cam.speed /= pow(5.0, dt);
         if (A.cam.speed < 1e-7) A.cam.speed = 0;
@@ -284,27 +452,31 @@ static void update(float dt) {
     if (manual) A.autopilot = 0;
 
     if (A.autopilot && A.has_target) {
-        double t[3] = { A.target.x, A.target.y, A.target.z };
-        double d = target_dist();
+        double t[3];
+        target_pos(t);
+        double d = target_dist(), stop = arrive_dist();
         steer_to(t, dt);
         float lz = dot3(A.cam.fw, (float[]){ (float)((t[0] - A.cam.px) / d), (float)((t[1] - A.cam.py) / d),
                                               (float)((t[2] - A.cam.pz) / d) });
-        double want = lz > 0.98f ? d * 1.3 : 0;
+        double want = lz > 0.98f ? (d - stop) * 1.3 + stop * 0.5 : 0;
         A.cam.speed += (want - A.cam.speed) * (dt * 3 > 1 ? 1 : dt * 3);
         if (lz > 0.98f) {
-            /* move straight at the target, never past it */
+            /* move straight at the target, never past the stopping point */
             double step = A.cam.speed * dt;
-            if (step > d) step = d;
+            if (step > d - stop * 0.999) step = d - stop * 0.999;
+            if (step < 0) step = 0;
             A.cam.px += (t[0] - A.cam.px) / d * step;
             A.cam.py += (t[1] - A.cam.py) / d * step;
             A.cam.pz += (t[2] - A.cam.pz) / d * step;
         }
-        if (target_dist() < 0.003) {
+        if (target_dist() < stop) {
             A.autopilot = 0;
             A.cam.speed = 0;
-            A.view = V_SYSTEM;
-            system_enter(&A.target);
-            return;
+            if (A.tkind == T_STAR && S.autoenter) {
+                A.view = V_SYSTEM;
+                system_enter(&A.target);
+                return;
+            }
         }
     } else {
         A.cam.px += A.cam.fw[0] * A.cam.speed * dt;
@@ -312,6 +484,7 @@ static void update(float dt) {
         A.cam.pz += A.cam.fw[2] * A.cam.speed * dt;
     }
     orthonormalize(&A.cam);
+    galaxy_check();
 }
 
 /* ---------------- drawing ---------------- */
@@ -332,6 +505,7 @@ HOT static void build_milky_way(void) {
     const float k = (float)HAZE_W / SCR_W;
     float qx = (float)A.cam.px, qy = (float)A.cam.py, qz = (float)A.cam.pz;   /* float is plenty here */
     const float *R = A.cam.rt, *U = A.cam.up, *F = A.cam.fw;
+    const float fo = FOCAL;
     ngrain = 0;
     for (int i = 0; i < NBG; i++) {
         float x = bg_pts[i].x * 2.0f - qx;
@@ -339,7 +513,7 @@ HOT static void build_milky_way(void) {
         float z = bg_pts[i].z * 2.0f - qz;
         float cz = x * F[0] + y * F[1] + z * F[2];
         if (cz <= 0) continue;
-        float inv = FOCAL / cz;
+        float inv = fo / cz;
         float sx = 160 + (x * R[0] + y * R[1] + z * R[2]) * inv;
         float sy = 160 - (x * U[0] + y * U[1] + z * U[2]) * inv;
         if (sx < 0 || sx >= SCR_W || sy < 0 || sy >= SCR_H) continue;
@@ -358,7 +532,70 @@ HOT static void build_milky_way(void) {
             }
         }
     }
-    haze_blur(&mw_haze, 2);
+}
+
+/* a soft blob into the haze: centre (x,y) and radius in screen pixels */
+static void haze_blob(float sx, float sy, float rad, float v, int r, int g, int b) {
+    const float k = (float)HAZE_W / SCR_W;
+    float hr = rad * k;
+    if (hr < 0.8f) {                                  /* smaller than a cell: its light in one point */
+        float a = hr * hr * 1.6f + 0.02f;
+        if (a > 1) a = 1;
+        haze_add(&mw_haze, sx * k, sy * k, r * v * a, g * v * a, b * v * a);
+        return;
+    }
+    haze_splat(&mw_haze, sx * k, sy * k, hr > 26 ? 26 : hr, r * v, g * v, b * v);
+}
+
+/* Nebulae and the other galaxies as glows in the haze */
+static void build_nebulae(void) {
+    float fo = FOCAL;
+    if (S.dso) for (int i = 0; i < ndsl; i++) {
+        const dso_t *d = &dsl[i];
+        if (d->type != DSO_EMIS && d->type != DSO_PN) continue;
+        float x = d->x - (float)A.cam.px, y = d->y - (float)A.cam.py, z = d->z - (float)A.cam.pz;
+        float dist = sqrtf(x * x + y * y + z * z);
+        rng_t r = { d->seed };
+        int nb = d->type == DSO_EMIS ? 12 : 4;
+        float spread = d->type == DSO_EMIS ? 0.6f : 0.35f;
+        float br = (d->type == DSO_EMIS ? 0.32f : 0.55f) * (dist < d->radius * 8 ? 1 : 0.6f);
+        for (int b = 0; b < nb; b++) {
+            float bx = x + rng_normal(&r) * d->radius * spread, by = y + rng_normal(&r) * d->radius * spread * 0.6f,
+                  bz = z + rng_normal(&r) * d->radius * spread;
+            float sx, sy, dep;
+            int tint = b % 3 == 2;                    /* some knots shade toward white */
+            if (!project(bx, by, bz, &sx, &sy, &dep)) continue;
+            float rad = fo * d->radius * 0.5f / dep;
+            if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
+            haze_blob(sx, sy, rad, br, tint ? (d->r + 255) / 2 : d->r, tint ? (d->g + 200) / 2 : d->g,
+                      tint ? (d->b + 220) / 2 : d->b);
+        }
+    }
+    /* galaxies: a core and a tilted disc of blobs; ours too once we are far outside it */
+    double cd = sqrt(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz);
+    for (int i = 0; i < NGAL; i++) {
+        if (i == cur_gal && cd < 150000) continue;
+        double rp[3];
+        gal_rel(i, rp);
+        float x = (float)rp[0], y = (float)rp[1], z = (float)rp[2];
+        const galaxy_t *g = &gals[i];
+        float n[3] = { g->nx, g->ny, g->nz }, u[3], v[3];
+        if (i == cur_gal) { n[0] = 0; n[1] = 1; n[2] = 0; }
+        float a[3] = { fabsf(n[0]) < 0.9f ? 1.0f : 0.0f, fabsf(n[0]) < 0.9f ? 0.0f : 1.0f, 0 };
+        u[0] = n[1] * a[2] - n[2] * a[1]; u[1] = n[2] * a[0] - n[0] * a[2]; u[2] = n[0] * a[1] - n[1] * a[0];
+        normalize(u);
+        v[0] = n[1] * u[2] - n[2] * u[1]; v[1] = n[2] * u[0] - n[0] * u[2]; v[2] = n[0] * u[1] - n[1] * u[0];
+        float sx, sy, dep;
+        if (!project(x, y, z, &sx, &sy, &dep)) continue;
+        float R = 45000;
+        haze_blob(sx, sy, fo * R * 0.3f / dep, 0.6f, 255, 225, 180);         /* the warm core */
+        for (int b = 0; b < 8; b++) {
+            float an = b * 0.785398f, ca = cosf(an) * R * 0.55f, sa = sinf(an) * R * 0.55f;
+            float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
+            if (!project(px, py, pz, &sx, &sy, &dep)) continue;
+            haze_blob(sx, sy, fo * R * 0.4f / dep, 0.2f, g->r, g->g, g->b);
+        }
+    }
 }
 
 HOT static void draw_milky_way(void) {               /* the grain, after the glow */
@@ -374,11 +611,23 @@ static inline float fast_log10(float x) {
     float e = (float)(int)((u.i >> 23) & 255) - 127;
     u.i = (u.i & 0x007FFFFF) | 0x3F800000;           /* mantissa in [1,2) */
     float m = u.f;
-    float l2 = e + (-0.34484843f * m + 2.02466578f) * m - 0.67487759f;
+    float l2 = e + (-0.34484843f * m + 2.02466578f) * m - 1.67487759f;
     return l2 * 0.30103f;
 }
 
-static float best_e;
+static float best_e, boff, now_s;
+
+/* a point of light: lg is log10 of its luminosity (Lsun), d2 its distance squared */
+static inline void draw_point(float sx, float sy, float lg, float d2, int r, int g, int b) {
+    float bb = (lg + boff - fast_log10(d2 > 1e-10f ? d2 : 1e-10f)) * (1 / 3.4f);
+    if (bb <= 0.03f) return;
+    if (bb <= 1) gfx_add((int)sx, (int)sy, (int)(r * bb), (int)(g * bb), (int)(b * bb));
+    else {
+        float rad = 0.5f + (bb - 1) * 1.6f;
+        if (rad > 60) rad = 60;
+        gfx_glow(sx, sy, rad, r, g, b);
+    }
+}
 
 HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float cz, int far) {
     for (int i = 0; i < n; i++) {
@@ -393,29 +642,81 @@ HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float 
         if (c->kind == SK_BH) {
             if (d2 < 25) gfx_circle((int)sx, (int)sy, 2, rgb565(90, 60, 140));
         } else {
-            float flux = c->lum / (d2 > 1e-10f ? d2 : 1e-10f);
-            float b = (fast_log10(flux) + 6.3f) / 3.4f;     /* rough magnitude scale */
-            if (b <= 0.03f) continue;
-            if (b <= 1) {
-                gfx_add((int)sx, (int)sy, (int)(c->r * b), (int)(c->g * b), (int)(c->b * b));
-            } else {
-                float rad = 0.5f + (b - 1) * 1.6f;
-                if (rad > 60) rad = 60;
-                gfx_glow(sx, sy, rad, c->r, c->g, c->b);
+            float lg = c->llum * 0.00025f - 6;
+            if (c->var && S.anim) {
+                float t = now_s * vrate[c->var >> 3] + c->vph * (1 / 256.0f);
+                lg += var_dlog(c->var & 7, t - (float)(int)t);
             }
+            draw_point(sx, sy, lg, d2, c->r, c->g, c->b);
         }
         float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
-        if (e < best_e) { best_e = e; under = i; under_far = far; }
+        if (e < best_e) { best_e = e; under = i; under_kind = far ? U_FAR : U_NEAR; }
     }
 }
 
 static void draw_stars(void) {
     best_e = 22 * 22;
     under = -1;
+    boff = 6.6f + S.bright * 0.1f;                    /* quarter magnitudes */
+    now_s = plat_ms() * 0.001f;
+    now_s -= 1000.0f * (float)(int)(now_s / 1000.0f); /* keep float precision */
     draw_list(cache, ncache, (float)(A.cam.px - cox), (float)(A.cam.py - coy), (float)(A.cam.pz - coz), 0);
     if (nfar > 0)
         draw_list(far_live, nfar, (float)(A.cam.px - fsx * SECTOR_LY), (float)(A.cam.py - fsy * SECTOR_LY),
                   (float)(A.cam.pz - fsz * SECTOR_LY), 1);
+}
+
+static const uint8_t MEMBER_COL[2][4][3] = {
+    { { 170, 200, 255 }, { 210, 225, 255 }, { 255, 250, 245 }, { 255, 200, 140 } },   /* young */
+    { { 255, 235, 200 }, { 255, 210, 150 }, { 255, 180, 120 }, { 220, 230, 255 } },   /* old */
+};
+
+/* one deep-sky object: member stars when close, a point of light from afar */
+static void draw_dso(const dso_t *d) {
+    float x = d->x - (float)A.cam.px, y = d->y - (float)A.cam.py, z = d->z - (float)A.cam.pz;
+    float d2 = x * x + y * y + z * z, sx, sy, dep;
+    int cl = d->type == DSO_OPEN || d->type == DSO_GLOB || d->type == DSO_EMIS;
+    if (cl && d2 < d->radius * d->radius * 900) {
+        rng_t r = { d->seed ^ 0x5157ull };
+        int old = d->type == DSO_GLOB;
+        float cr = d->radius * (old ? 1.0f : 0.45f);
+        for (int i = 0; i < d->members; i++) {
+            float mx, my, mz;
+            if (old) {                                 /* concentrated toward the middle */
+                float u = rng_f(&r), q = cr * u * u * u + cr * 0.04f;
+                float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
+                mx = q * st * cosf(ph); my = q * ct; mz = q * st * sinf(ph);
+            } else { mx = rng_normal(&r) * cr; my = rng_normal(&r) * cr; mz = rng_normal(&r) * cr; }
+            float lg = old ? rng_range(&r, -0.5f, 2.3f) : rng_range(&r, -0.8f, 3.2f);
+            const uint8_t *c = MEMBER_COL[old][rng_u32(&r) & 3];
+            float px = x + mx, py = y + my, pz = z + mz;
+            if (!project(px, py, pz, &sx, &sy, &dep)) continue;
+            if (sx < -40 || sx > SCR_W + 40 || sy < -40 || sy > SCR_H + 40) continue;
+            draw_point(sx, sy, lg, px * px + py * py + pz * pz, c[0], c[1], c[2]);
+        }
+    } else if (project(x, y, z, &sx, &sy, &dep)) {
+        if (sx >= -40 && sx <= SCR_W + 40 && sy >= -40 && sy <= SCR_H + 40)
+            draw_point(sx, sy, log10f(d->lum), d2, d->r, d->g, d->b);
+    }
+    if (!project(x, y, z, &sx, &sy, &dep)) return;
+    float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
+    if (e < best_e && d2 > d->radius * d->radius) { best_e = e; under = 0; under_kind = U_DSO; under_d = *d; }
+}
+
+static void draw_deep_sky(void) {
+    if (S.dso) {
+        for (int i = 0; i < ndsl; i++) draw_dso(&dsl[i]);
+        for (int i = 0; i < NGLOB; i++) draw_dso(&globs[i]);
+    }
+    for (int i = 0; i < NGAL; i++) {                   /* galaxies can be picked too */
+        if (i == cur_gal) continue;
+        double rp[3];
+        gal_rel(i, rp);
+        float sx, sy, dep;
+        if (!project((float)rp[0], (float)rp[1], (float)rp[2], &sx, &sy, &dep)) continue;
+        float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
+        if (e < best_e) { best_e = e; under = i; under_kind = U_GAL; }
+    }
 }
 
 static void draw_bracket(float sx, float sy, uint16_t col) {
@@ -432,22 +733,62 @@ static void fmt_speed(char *b, int n, double ly_s) {
     else if (c < 1) snprintf(b, n, "%.0f km/s", c * 299792.458);
     else if (c < 1000) snprintf(b, n, "%.1f c", c);
     else {
-        static const char suf[] = "KMBT";
+        static const char suf[] = "KMBTQ";
         int i = 0;
         c /= 1000;
-        while (c >= 1000 && i < 3) { c /= 1000; i++; }
+        while (c >= 1000 && i < 4) { c /= 1000; i++; }
         snprintf(b, n, c < 10 ? "%.2f%c c" : c < 100 ? "%.1f%c c" : "%.0f%c c", c, suf[i]);
     }
 }
 
+static void fmt_time(char *b, int n, double s) {
+    if (s < 60) snprintf(b, n, "%.0fs", s < 1 ? 1 : s);
+    else if (s < 3600) snprintf(b, n, "%dm %02ds", (int)(s / 60), (int)s % 60);
+    else if (s < 86400) snprintf(b, n, "%.1f h", s / 3600);
+    else if (s < 3.15576e7 * 2) snprintf(b, n, "%.0f days", s / 86400);
+    else snprintf(b, n, "%.3g years", s / 3.15576e7);
+}
+
+/* time to arrive at the target, from the speed and heading */
+static int eta(char *b, int n) {
+    double d = target_dist() - arrive_dist();
+    if (d <= 0) { snprintf(b, n, "arrived"); return 1; }
+    if (A.autopilot) {                                 /* it slows as it nears: about log-shaped */
+        double r = d / (arrive_dist() + 1e-3);
+        fmt_time(b, n, 1.5 + log(r > 1 ? r : 1) / 1.3);
+        return 1;
+    }
+    double t[3];
+    target_pos(t);
+    float dir[3] = { (float)(t[0] - A.cam.px), (float)(t[1] - A.cam.py), (float)(t[2] - A.cam.pz) };
+    normalize(dir);
+    float closing = (float)A.cam.speed * dot3(dir, A.cam.fw);
+    if (closing <= 0) { snprintf(b, n, "--"); return 0; }
+    fmt_time(b, n, d / closing);
+    return 1;
+}
+
 static void draw_hud(void) {
-    char buf[40];
+    char buf[40], nm[32];
+    static star_t us;
+    static int us_i = -1, us_kind, us_gen = -1;
+    if (!S.hud) {
+        if (A.has_target) {
+            double t[3]; float sx, sy, d;
+            target_pos(t);
+            if (project((float)(t[0] - A.cam.px), (float)(t[1] - A.cam.py), (float)(t[2] - A.cam.pz), &sx, &sy, &d))
+                draw_bracket(sx, sy, C_ACCENT);
+        }
+        if (S.fps) gfx_textf(SCR_W - 3 - FONT_W * 8, 2, C_DIM, "%4.1f fps", A.fps);
+        return;
+    }
     gfx_shade(0, 0, SCR_W, 15);
     static char reg[40];
     static int32_t rsx = 0x7FFFFFFF, rsy, rsz;
-    if (rsx != csx || rsy != csy || rsz != csz) {     /* only changes between sectors */
+    static int rgal = -1;
+    if (rsx != csx || rsy != csy || rsz != csz || rgal != cur_gal) {   /* only changes between sectors */
         snprintf(reg, sizeof reg, "%s", galaxy_region(A.cam.px, A.cam.py, A.cam.pz));
-        rsx = csx; rsy = csy; rsz = csz;
+        rsx = csx; rsy = csy; rsz = csz; rgal = cur_gal;
     }
     gfx_textf(3, 2, C_DIM, "%s", reg);
     double rc = sqrt(A.cam.px * A.cam.px + A.cam.pz * A.cam.pz);
@@ -458,60 +799,91 @@ static void draw_hud(void) {
     gfx_line(152, 160, 156, 160, C_DIM); gfx_line(164, 160, 168, 160, C_DIM);
     gfx_line(160, 152, 160, 156, C_DIM); gfx_line(160, 164, 160, 168, C_DIM);
 
-    float cx = (float)(A.cam.px - cox), cy = (float)(A.cam.py - coy), cz = (float)(A.cam.pz - coz);
-    static star_t us;
-    static int us_i = -1, us_far, us_gen = -1;
+    int ustar = under >= 0 && (under_kind == U_NEAR || under_kind == U_FAR);
     if (!A.has_target && under >= 0) {
-        float sx, sy, d;
-        if (us_i != under || us_far != under_far || us_gen != cache_gen) {
-            sel_star(under_far, under, &us);
-            us_i = under; us_far = under_far; us_gen = cache_gen;
+        float sx = 0, sy = 0, d;
+        int vis = 0;
+        if (ustar) {
+            if (us_i != under || us_kind != under_kind || us_gen != cache_gen) {
+                sel_star(under_kind == U_FAR, under, &us);
+                us_i = under; us_kind = under_kind; us_gen = cache_gen;
+            }
+            vis = project((float)(us.x - A.cam.px), (float)(us.y - A.cam.py), (float)(us.z - A.cam.pz), &sx, &sy, &d);
+        } else if (under_kind == U_DSO) {
+            vis = project(under_d.x - (float)A.cam.px, under_d.y - (float)A.cam.py, under_d.z - (float)A.cam.pz, &sx, &sy, &d);
+        } else {
+            double rp[3];
+            gal_rel(under, rp);
+            vis = project((float)rp[0], (float)rp[1], (float)rp[2], &sx, &sy, &d);
         }
-        if (project((float)(us.x - A.cam.px), (float)(us.y - A.cam.py), (float)(us.z - A.cam.pz), &sx, &sy, &d))
-            draw_bracket(sx, sy, C_DIM);
+        if (vis) draw_bracket(sx, sy, C_DIM);
     }
-    (void)cx; (void)cy; (void)cz;
 
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
     if (A.has_target) {
-        star_t *t = &A.target;
+        double t[3];
         float sx, sy, d;
-        if (project((float)(t->x - A.cam.px), (float)(t->y - A.cam.py), (float)(t->z - A.cam.pz), &sx, &sy, &d))
+        target_pos(t);
+        if (project((float)(t[0] - A.cam.px), (float)(t[1] - A.cam.py), (float)(t[2] - A.cam.pz), &sx, &sy, &d))
             draw_bracket(sx, sy, C_ACCENT);
-        double dist = target_dist();
-        fmt_dist_ly(buf, sizeof buf, dist);
-        gfx_textf(3, SCR_H - 38, C_ACCENT, "%s", t->name);
-        gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_TEXT, "%s%s", t->spec, t->binary ? " +comp." : "");
+        fmt_dist_ly(buf, sizeof buf, target_dist());
+        target_name(nm, sizeof nm);
+        gfx_textf(3, SCR_H - 38, C_ACCENT, "%s", nm);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_TEXT, "%s", buf);
-        gfx_textf(3, SCR_H - 26, C_DIM, "%s  %.2g Msun  %.3g Lsun", star_kind_name(t->kind), t->mass, t->lum);
+        if (A.tkind == T_STAR) {
+            star_t *s = &A.target;
+            gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_TEXT, "%s%s", s->spec, s->binary ? " +comp." : "");
+            if (s->var) gfx_textf(3, SCR_H - 26, C_DIM, "%s", var_name(s->var));
+            else gfx_textf(3, SCR_H - 26, C_DIM, "%s  %.2g Msun  %.3g Lsun", star_kind_name(s->kind), s->mass, s->lum);
+        } else if (A.tkind == T_DSO) {
+            fmt_dist_ly(nm, sizeof nm, A.tdso.radius * 2);
+            gfx_textf(3, SCR_H - 26, C_DIM, "%s, %s across", dso_type_name(A.tdso.type), nm);
+        } else gfx_text(3, SCR_H - 26, "Spiral galaxy, ~100 kly across", C_DIM);
         if (A.autopilot) gfx_text(SCR_W - 3 - FONT_W * 9, SCR_H - 26, "AUTOPILOT", C_WARN);
     } else if (under >= 0) {
-        star_t s = us;
-        double dx = s.x - A.cam.px, dy = s.y - A.cam.py, dz = s.z - A.cam.pz;
-        fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dy * dy + dz * dz));
-        gfx_textf(3, SCR_H - 38, C_TEXT, "%s", s.name);
-        gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_DIM, "%s", s.spec);
+        double dist;
+        if (ustar) {
+            double dx = us.x - A.cam.px, dy = us.y - A.cam.py, dz = us.z - A.cam.pz;
+            dist = sqrt(dx * dx + dy * dy + dz * dz);
+            gfx_textf(3, SCR_H - 38, C_TEXT, "%s", us.name);
+            gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_DIM, "%s", us.spec);
+        } else if (under_kind == U_DSO) {
+            float dx = under_d.x - (float)A.cam.px, dy = under_d.y - (float)A.cam.py, dz = under_d.z - (float)A.cam.pz;
+            dist = sqrt(dx * dx + dy * dy + dz * dz);
+            dso_name(&under_d, nm, sizeof nm);
+            gfx_textf(3, SCR_H - 38, C_TEXT, "%s", nm);
+        } else {
+            double rp[3];
+            gal_rel(under, rp);
+            dist = sqrt(rp[0] * rp[0] + rp[1] * rp[1] + rp[2] * rp[2]);
+            gfx_textf(3, SCR_H - 38, C_TEXT, "%s galaxy", gals[under].name);
+        }
+        fmt_dist_ly(buf, sizeof buf, dist);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_DIM, "%s", buf);
-        gfx_text(3, SCR_H - 26, "ENTER: fly to star   TAB: nearest", C_DIM);
+        gfx_text(3, SCR_H - 26, ustar ? "ENTER: fly to star   TAB: nearest" : "ENTER: fly there", C_DIM);
     } else {
-        gfx_text(3, SCR_H - 38, "No star in sight", C_DIM);
+        gfx_text(3, SCR_H - 38, "Nothing in sight", C_DIM);
         gfx_text(3, SCR_H - 26, "TAB: target nearest star", C_DIM);
     }
     fmt_speed(buf, sizeof buf, A.cam.speed);
-    gfx_textf(3, SCR_H - 13, C_TEXT, "Speed %s", buf);
-    gfx_textf(SCR_W - 3 - FONT_W * 16, SCR_H - 13, C_DIM, "H help  %4.1f fps", A.fps);
+    int x = 3 + gfx_textf(3, SCR_H - 13, C_TEXT, "Speed %s", buf);
+    if (A.has_target && eta(nm, sizeof nm)) gfx_textf(x + 8, SCR_H - 13, C_DIM, "ETA %s", nm);
+    if (S.fps) gfx_textf(SCR_W - 3 - FONT_W * 8, SCR_H - 13, C_DIM, "%4.1f fps", A.fps);
+    else gfx_text(SCR_W - 3 - FONT_W * 6, SCR_H - 13, "H help", C_DIM);
 }
 
 static const char *const HELP[] = {
     "FREE FLIGHT",
     "Arrows    turn          Q/E  roll",
-    "+ / -     faster / slower",
+    "= / -     faster / slower (hold)",
+    "+ / _     x10 / /10 (shift)",
     "Space     stop",
     "TAB       target nearest stars",
     "ENTER     fly to target / enter system",
     "ESC       clear target",
-    "G         galaxy map",
-    "H         close help",
+    "B         bookmark   N  name star",
+    "J         journal    G  galaxy map",
+    "F5 screenshot  F10 settings",
     NULL
 };
 
@@ -522,15 +894,19 @@ void space_frame(void) {
     if (A.view != V_SPACE) return;
     cache_update();
     far_update(nfar < 0);
+    dso_update();
     PROF_MARK(PF_GEN);
     build_milky_way();
+    build_nebulae();
+    haze_blur(&mw_haze, 2);
     PROF_MARK(PF_MWBUILD);
-    haze_blit(&mw_haze, 1.0f);                     /* also clears the screen, chasing the DMA */
+    haze_blit(&mw_haze, S.glow * 0.01f);           /* also clears the screen, chasing the DMA */
     PROF_MARK(PF_GLOW);
     plat_wait();                                   /* the whole framebuffer is ours now */
     PROF_MARK(PF_WAIT);
     draw_milky_way();
     draw_stars();
+    draw_deep_sky();
     PROF_MARK(PF_STARS);
     draw_hud();
     if (A.help) hud_help(HELP);

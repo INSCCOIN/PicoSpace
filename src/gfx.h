@@ -46,5 +46,6 @@ static inline void haze_add1(haze_t *hz, int x, int y, int r, int g, int b) {
     v = p[1] + g; p[1] = (uint16_t)(v > 65535 ? 65535 : v);
     v = p[2] + b; p[2] = (uint16_t)(v > 65535 ? 65535 : v);
 }
+void haze_splat(haze_t *hz, float x, float y, float rad, float r, float g, float b);  /* soft disc, in cells */
 void haze_blur(haze_t *hz, int passes);
 void haze_blit(haze_t *hz, float gain);   /* overwrites the framebuffer */

@@ -176,6 +176,24 @@ void haze_add(haze_t *hz, float x, float y, float r, float g, float b) {
     hz_put(hz, ix + 1, iy + 1, fx * fy,             r, g, b);
 }
 
+void haze_splat(haze_t *hz, float x, float y, float rad, float r, float g, float b) {
+    int x0 = (int)floorf(x - rad), x1 = (int)ceilf(x + rad), y0 = (int)floorf(y - rad), y1 = (int)ceilf(y + rad);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > hz->w - 1) x1 = hz->w - 1;
+    if (y1 > hz->h - 1) y1 = hz->h - 1;
+    float ir2 = 1.0f / (rad * rad);
+    for (int yy = y0; yy <= y1; yy++) {
+        float dy = yy + 0.5f - y, dy2 = dy * dy * ir2;
+        for (int xx = x0; xx <= x1; xx++) {
+            float dx = xx + 0.5f - x, t = dx * dx * ir2 + dy2;
+            if (t >= 1) continue;
+            float w = 1 - t;
+            hz_put(hz, xx, yy, w * w, r, g, b);
+        }
+    }
+}
+
 /* [1 2 1] blur in both directions, run `passes` times: points become soft glow. */
 HOT void haze_blur(haze_t *hz, int passes) {
     int W = hz->w, H = hz->h, W3 = W * 3;

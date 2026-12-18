@@ -3,6 +3,7 @@
  *   Keyboard: STM32 "south bridge" on I2C1, address 0x1F
  * The LCD and keyboard code follows PicoMarket / CalcIDE, which run on this
  * hardware. Frames go out by DMA so the keyboard is polled while they send. */
+#include <stdio.h>
 #include <string.h>
 #include <ctype.h>
 #include "pico/stdlib.h"
@@ -17,6 +18,8 @@
 #include "../../src/platform.h"
 #include "../../src/app.h"
 #include "../../src/prof.h"
+#include "ff.h"
+#include "sd_spi.h"
 
 /* ---------------- LCD ---------------- */
 #define LCD_SPI   spi1
@@ -155,11 +158,7 @@ static void kbd_init(void) {
     gpio_pull_up(KBD_SCL);
 }
 
-static int norm_key(int k) {
-    if (k == 0x0D) return K_ENTER;
-    if (k >= 'A' && k <= 'Z') return k - 'A' + 'a';
-    return k;
-}
+static int norm_key(int k) { return k == 0x0D ? K_ENTER : k; }
 
 /* each transaction is split in two so nothing stalls waiting on the bus */
 static void kbd_service_(void);
@@ -190,12 +189,19 @@ static void kbd_service_(void) {
     uint8_t state = b[0];
     if (!state && !b[1]) { next_poll = now + 10; return; }   /* FIFO empty */
     int k = norm_key(b[1]);
+    int hk = k >= 'A' && k <= 'Z' ? k + 32 : k;  /* held state ignores shift */
     if (state == 1) {                       /* pressed */
-        held[k & 255] = 1;
+        held[hk & 255] = 1;
         int nt = (kq_t + 1) & 31;
         if (nt != kq_h) { kq[kq_t] = k; kq_t = nt; }
-    } else if (state == 2) held[k & 255] = 1;   /* still held */
-    else if (state == 3) held[k & 255] = 0;     /* released */
+    } else if (state == 2) held[hk & 255] = 1;  /* still held */
+    else if (state == 3) {                      /* released: shifted or not */
+        held[hk & 255] = 0;
+        if (k == '+') held['='] = 0;
+        if (k == '=') held['+'] = 0;
+        if (k == '_') held['-'] = 0;
+        if (k == '-') held['_'] = 0;
+    }
 }
 
 int plat_key(void) {
@@ -238,10 +244,75 @@ static void set_cpu(void) {
     restore_interrupts(irq);
 }
 
+/* ---------------- SD card (FatFs), files in /PicoSpace ---------------- */
+static FATFS fs;
+static int fs_mounted;
+static uint32_t fs_retry_at;
+static FIL files[2];
+static uint8_t file_used[2];
+
+static void fs_rescan(void) {
+    if (fs_mounted) f_unmount("");
+    fs_mounted = 0;
+    sd_deinit();
+    fs_retry_at = 0;
+}
+
+int plat_fs_ready(void) {
+    if (fs_mounted) return 1;
+    uint32_t now = plat_ms();
+    if (fs_retry_at && (int32_t)(now - fs_retry_at) < 0) return 0;   /* don't stall every frame */
+    fs_retry_at = now + 5000;
+    if (f_mount(&fs, "", 1) != FR_OK) { sd_deinit(); return 0; }
+    FRESULT r = f_mkdir("PicoSpace");
+    if (r != FR_OK && r != FR_EXIST) { f_unmount(""); sd_deinit(); return 0; }
+    fs_mounted = 1;
+    return 1;
+}
+
+void *plat_fopen(const char *name, int mode) {
+    if (!plat_fs_ready()) return NULL;
+    int i = !file_used[0] ? 0 : !file_used[1] ? 1 : -1;
+    if (i < 0) return NULL;
+    char path[96]; snprintf(path, sizeof path, "PicoSpace/%s", name);
+    FRESULT r = f_open(&files[i], path, mode == 2 ? (FA_WRITE | FA_OPEN_APPEND) : mode ? (FA_WRITE | FA_CREATE_ALWAYS) : FA_READ);
+    if (r != FR_OK) {
+        if (r == FR_NOT_READY || r == FR_DISK_ERR) fs_rescan();
+        return NULL;
+    }
+    file_used[i] = 1;
+    return &files[i];
+}
+
+int plat_fwrite(void *f, const void *data, int len) {
+    UINT bw = 0;
+    if (f_write((FIL *)f, data, (UINT)len, &bw) != FR_OK) return -1;
+    return (int)bw;
+}
+
+int plat_fread(void *f, void *data, int len) {
+    UINT br = 0;
+    if (f_read((FIL *)f, data, (UINT)len, &br) != FR_OK) return -1;
+    return (int)br;
+}
+
+int plat_fclose(void *f) {
+    FRESULT r = f_close((FIL *)f);
+    for (int i = 0; i < 2; i++) if ((FIL *)f == &files[i]) file_used[i] = 0;
+    if (r != FR_OK) fs_rescan();
+    return r == FR_OK;
+}
+
+int plat_fremove(const char *name) {
+    if (!plat_fs_ready()) return 0;
+    char path[96]; snprintf(path, sizeof path, "PicoSpace/%s", name);
+    return f_unlink(path) == FR_OK;
+}
+
 int main(void) {
     set_cpu();
     lcd_init();
     kbd_init();
-    app_init(1);
+    app_init(0);                    /* the seed from settings.txt */
     for (;;) app_frame();
 }

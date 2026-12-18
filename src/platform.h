@@ -23,6 +23,8 @@
 #define K_DOWN   0xB6
 #define K_RIGHT  0xB7
 #define K_F1     0x81
+#define K_F5     0x85
+#define K_F10    0x90
 
 uint32_t plat_ms(void);
 int      plat_key(void);                 /* next key press, -1 when none */
@@ -32,5 +34,14 @@ void     plat_present(const uint16_t *fb);  /* start sending a full 320x320 RGB5
 void     plat_wait(void);                /* block until the last frame has been sent;
                                             call before writing to the framebuffer */
 void     plat_wait_rows(int y);          /* block until rows 0..y have been sent */
-int      plat_battery(void);
-int      plat_mhz(void);                 /* CPU clock */             /* percent, -1 unknown */
+int      plat_battery(void);              /* percent, -1 unknown */
+int      plat_mhz(void);                 /* CPU clock, MHz */
+
+/* SD card: files live in the PicoSpace folder at the card's root.
+ * mode 0 read, 1 write (truncate), 2 append. */
+int   plat_fs_ready(void);
+void *plat_fopen(const char *name, int mode);
+int   plat_fread(void *f, void *data, int len);
+int   plat_fwrite(void *f, const void *data, int len);
+int   plat_fclose(void *f);
+int   plat_fremove(const char *name);

@@ -1,0 +1,391 @@
+/* Everything kept on the SD card, in the PicoSpace folder at its root:
+ *   settings.txt   key=value lines
+ *   bookmarks.txt  "useed gal x y z name"
+ *   names.txt      "gseed sx sy sz idx body name"  (your names for stars and planets)
+ *   log.txt        "gseed sx sy sz idx name | details"  (the discovery log)
+ *   shot_NNN.bmp   screenshots (F5) */
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+#include "gfx.h"
+#include "platform.h"
+#include "rng.h"
+
+settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1 };
+float focal = 160.0f / 0.70f;
+
+bookmark_t bms[MAX_BM];
+int nbm;
+entry_t logs[MAX_LOG];
+int nlog, nlog_total;
+
+#define MAX_NAMES 128
+static entry_t names[MAX_NAMES];
+static int nnames;
+
+#define VSET 1024                          /* visited systems, as hashes */
+static uint32_t visited[VSET];
+
+/* ---------------- small file helpers ---------------- */
+static void read_lines(const char *fn, void (*cb)(char *line)) {
+    void *f = plat_fopen(fn, 0);
+    if (!f) return;
+    char buf[256], line[160];
+    int ln = 0, n;
+    while ((n = plat_fread(f, buf, sizeof buf)) > 0) {
+        for (int i = 0; i < n; i++) {
+            char c = buf[i];
+            if (c == '\n' || c == '\r') {
+                if (ln) { line[ln] = 0; cb(line); ln = 0; }
+            } else if (ln < (int)sizeof line - 1) line[ln++] = c;
+        }
+    }
+    if (ln) { line[ln] = 0; cb(line); }
+    plat_fclose(f);
+}
+
+static int write_str(void *f, const char *s) { int n = (int)strlen(s); return plat_fwrite(f, s, n) == n; }
+
+/* the rest of a line after `skip` space-separated fields */
+static const char *after_fields(const char *s, int skip) {
+    while (skip-- > 0) {
+        while (*s && *s != ' ') s++;
+        while (*s == ' ') s++;
+    }
+    return s;
+}
+
+/* ---------------- toast and text input ---------------- */
+static char toast_msg[48];
+static uint32_t toast_until;
+
+void toast(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(toast_msg, sizeof toast_msg, fmt, ap);
+    va_end(ap);
+    toast_until = plat_ms() + 2500;
+}
+
+int toast_on(void) { return toast_until && (int32_t)(plat_ms() - toast_until) <= 0; }
+
+void toast_draw(void) {
+    if (!toast_until || (int32_t)(plat_ms() - toast_until) > 0) return;
+    int w = (int)strlen(toast_msg) * FONT_W + 12;
+    int x = (SCR_W - w) / 2, y = 24;
+    gfx_fill(x, y, w, FONT_H + 6, C_BLACK);
+    gfx_line(x, y + FONT_H + 5, x + w - 1, y + FONT_H + 5, C_ACCENT);
+    gfx_text(x + 6, y + 3, toast_msg, C_TEXT);
+}
+
+static struct {
+    int on;
+    char title[32], buf[24];
+    int len;
+    void (*done)(const char *);
+} in;
+
+void ui_input(const char *title, const char *init, void (*done)(const char *)) {
+    in.on = 1;
+    snprintf(in.title, sizeof in.title, "%s", title);
+    snprintf(in.buf, sizeof in.buf, "%s", init ? init : "");
+    in.len = (int)strlen(in.buf);
+    in.done = done;
+}
+
+int input_active(void) { return in.on; }
+
+void input_key(int k) {
+    if (k == K_ESC) { in.on = 0; return; }
+    if (k == K_ENTER) { in.on = 0; in.done(in.buf); return; }
+    if (k == K_BS) { if (in.len) in.buf[--in.len] = 0; return; }
+    if (k >= 32 && k < 127 && in.len < (int)sizeof in.buf - 1 && k != '|') { in.buf[in.len++] = (char)k; in.buf[in.len] = 0; }
+}
+
+void input_draw(void) {
+    if (!in.on) return;
+    int w = 260, h = 58, x = (SCR_W - w) / 2, y = 120;
+    gfx_fill(x, y, w, h, C_BLACK);
+    gfx_line(x, y, x + w - 1, y, C_ACCENT);
+    gfx_line(x, y + h - 1, x + w - 1, y + h - 1, C_ACCENT);
+    gfx_text(x + 8, y + 6, in.title, C_ACCENT);
+    gfx_fill(x + 8, y + 22, w - 16, FONT_H + 4, rgb565(20, 26, 40));
+    int tx = x + 10 + gfx_text(x + 10, y + 24, in.buf, C_TEXT);
+    if ((plat_ms() / 400) & 1) gfx_fill(tx + 1, y + 24, 2, FONT_H - 1, C_ACCENT);
+    gfx_text(x + 8, y + 42, "ENTER save  ESC cancel  empty = reset", C_DIM);
+}
+
+/* ---------------- settings ---------------- */
+void settings_apply(void) {
+    if (S.fov < 40) S.fov = 40;
+    if (S.fov > 110) S.fov = 110;
+    focal = 160.0f / tanf(S.fov * 0.5f * 3.14159265f / 180.0f);
+}
+
+static void set_line(char *l) {
+    char *e = strchr(l, '=');
+    if (!e) return;
+    *e = 0;
+    long v = strtol(e + 1, NULL, 10);
+    if (!strcmp(l, "seed")) S.seed = (uint32_t)strtoul(e + 1, NULL, 10);
+    else if (!strcmp(l, "fov")) S.fov = (int)v;
+    else if (!strcmp(l, "brightness")) S.bright = (int)v;
+    else if (!strcmp(l, "glow")) S.glow = (int)v;
+    else if (!strcmp(l, "hud")) S.hud = v != 0;
+    else if (!strcmp(l, "fps")) S.fps = v != 0;
+    else if (!strcmp(l, "deepsky")) S.dso = v != 0;
+    else if (!strcmp(l, "animate")) S.anim = v != 0;
+    else if (!strcmp(l, "autoenter")) S.autoenter = v != 0;
+}
+
+int settings_save(void) {
+    void *f = plat_fopen("settings.txt", 1);
+    if (!f) return 0;
+    char b[256];
+    snprintf(b, sizeof b, "seed=%u\nfov=%d\nbrightness=%d\nglow=%d\nhud=%d\nfps=%d\ndeepsky=%d\nanimate=%d\nautoenter=%d\n",
+             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter);
+    int ok = write_str(f, b);
+    return plat_fclose(f) && ok;
+}
+
+/* ---------------- names ---------------- */
+static const char *lookup_name(int32_t sx, int32_t sy, int32_t sz, int idx, int body) {
+    for (int i = nnames - 1; i >= 0; i--) {
+        entry_t *e = &names[i];
+        if (e->sx == sx && e->sy == sy && e->sz == sz && e->idx == idx && e->body == body && e->gseed == galaxy_seed)
+            return e->name[0] ? e->name : NULL;
+    }
+    return NULL;
+}
+
+static int parse_entry(const char *l, entry_t *e, int with_body) {
+    unsigned g; int sx, sy, sz, idx, body = 0;
+    int n = with_body ? sscanf(l, "%u %d %d %d %d %d", &g, &sx, &sy, &sz, &idx, &body)
+                      : sscanf(l, "%u %d %d %d %d", &g, &sx, &sy, &sz, &idx);
+    if (n != (with_body ? 6 : 5)) return 0;
+    e->gseed = g; e->sx = sx; e->sy = sy; e->sz = sz; e->idx = (int16_t)idx; e->body = (int16_t)body;
+    snprintf(e->name, sizeof e->name, "%s", after_fields(l, with_body ? 6 : 5));
+    char *bar = strchr(e->name, '|');                  /* the log keeps details after a bar */
+    if (bar) { *bar = 0; while (bar > e->name && bar[-1] == ' ') *--bar = 0; }
+    return 1;
+}
+
+static void name_line(char *l) {
+    entry_t e;
+    if (!parse_entry(l, &e, 1)) return;
+    for (int i = 0; i < nnames; i++) {
+        entry_t *o = &names[i];
+        if (o->gseed == e.gseed && o->sx == e.sx && o->sy == e.sy && o->sz == e.sz && o->idx == e.idx && o->body == e.body) {
+            *o = e;
+            return;
+        }
+    }
+    if (nnames < MAX_NAMES) names[nnames++] = e;
+}
+
+static void names_save(void) {
+    void *f = plat_fopen("names.txt", 1);
+    if (!f) { toast("No SD card: name kept until power off"); return; }
+    char b[96];
+    for (int i = 0; i < nnames; i++) {
+        entry_t *e = &names[i];
+        if (!e->name[0]) continue;
+        snprintf(b, sizeof b, "%u %d %d %d %d %d %s\n", (unsigned)e->gseed, (int)e->sx, (int)e->sy, (int)e->sz,
+                 e->idx, e->body, e->name);
+        write_str(f, b);
+    }
+    plat_fclose(f);
+}
+
+void name_set(const star_t *s, int body, const char *name) {
+    char l[96];
+    snprintf(l, sizeof l, "%u %d %d %d %d %d %s", (unsigned)galaxy_seed, (int)s->sx, (int)s->sy, (int)s->sz, s->idx,
+             body, name);
+    int before = nnames;
+    name_line(l);
+    if (nnames == before && nnames >= MAX_NAMES && name[0] && !lookup_name(s->sx, s->sy, s->sz, s->idx, body)) {
+        toast("Name list full (%d)", MAX_NAMES);
+        return;
+    }
+    names_save();
+}
+
+/* ---------------- discovery log ---------------- */
+static uint32_t vhash(uint32_t g, int32_t sx, int32_t sy, int32_t sz, int idx) {
+    uint32_t h = (uint32_t)hash4(g, sx, sy, sz, idx);
+    return h ? h : 1;
+}
+
+static int visited_add(uint32_t h) {          /* 1 if new */
+    for (int i = 0; i < VSET; i++) {
+        uint32_t *p = &visited[(h + i) & (VSET - 1)];
+        if (*p == h) return 0;
+        if (!*p) { *p = h; return 1; }
+    }
+    return 1;                                  /* full: treat as new, harmless */
+}
+
+static void log_push(const entry_t *e) {
+    if (nlog == MAX_LOG) { memmove(logs, logs + 1, sizeof logs[0] * (MAX_LOG - 1)); nlog--; }
+    logs[nlog++] = *e;
+    nlog_total++;
+}
+
+static void log_line(char *l) {
+    entry_t e;
+    if (!parse_entry(l, &e, 0)) return;
+    if (visited_add(vhash(e.gseed, e.sx, e.sy, e.sz, e.idx))) log_push(&e);
+}
+
+void log_visit(const star_t *s, const system_t *sys) {
+    if (!visited_add(vhash(galaxy_seed, s->sx, s->sy, s->sz, s->idx))) return;
+    entry_t e = { galaxy_seed, s->sx, s->sy, s->sz, (int16_t)s->idx, 0, "" };
+    snprintf(e.name, sizeof e.name, "%s", s->name);
+    log_push(&e);
+    int life = 0, hab = 0;
+    for (int i = 0; i < sys->n; i++) {
+        if (sys->p[i].life > life) life = sys->p[i].life;
+        if (planet_esi(&sys->p[i]) > 0.8f) hab++;
+    }
+    char b[160];
+    snprintf(b, sizeof b, "%u %d %d %d %d %s | %s %s, %d planets%s%s | %s\n", (unsigned)galaxy_seed, (int)s->sx,
+             (int)s->sy, (int)s->sz, s->idx, s->name, s->spec, star_kind_name(s->kind), sys->n,
+             life == LIFE_COMPLEX ? ", complex life" : life ? ", microbial life" : "",
+             hab ? ", Earth-like world" : "", gals[cur_gal].name);
+    void *f = plat_fopen("log.txt", 2);
+    if (f) { write_str(f, b); plat_fclose(f); }
+    toast(life == LIFE_COMPLEX ? "Discovered: life!" : "New system logged (%d)", nlog_total);
+}
+
+static int find_gal(uint32_t gseed) {
+    for (int i = 0; i < NGAL; i++) if (gals[i].seed == gseed) return i;
+    return -1;
+}
+
+void log_go(int i) {
+    entry_t *e = &logs[i];
+    int g = find_gal(e->gseed);
+    if (g < 0) { toast("That galaxy is in another universe seed"); return; }
+    if (g != cur_gal) galaxy_enter(g);
+    star_gen(&A.target, e->sx, e->sy, e->sz, e->idx);
+    A.tkind = T_STAR;
+    A.has_target = 1;
+    app_set_view(V_SPACE);
+    space_place_near(&A.target);
+}
+
+/* ---------------- bookmarks ---------------- */
+static void bm_line(char *l) {
+    bookmark_t b;
+    unsigned u; int g;
+    if (nbm >= MAX_BM || sscanf(l, "%u %d %lf %lf %lf", &u, &g, &b.x, &b.y, &b.z) != 5) return;
+    b.useed = u; b.gal = g;
+    snprintf(b.name, sizeof b.name, "%s", after_fields(l, 5));
+    bms[nbm++] = b;
+}
+
+static int bms_save(void) {
+    void *f = plat_fopen("bookmarks.txt", 1);
+    if (!f) return 0;
+    char b[128];
+    for (int i = 0; i < nbm; i++) {
+        snprintf(b, sizeof b, "%u %d %.4f %.4f %.4f %s\n", (unsigned)bms[i].useed, bms[i].gal, bms[i].x, bms[i].y,
+                 bms[i].z, bms[i].name);
+        write_str(f, b);
+    }
+    return plat_fclose(f);
+}
+
+void bookmark_add(const char *name) {
+    if (nbm >= MAX_BM) { toast("Bookmarks full (%d)", MAX_BM); return; }
+    bookmark_t *b = &bms[nbm++];
+    b->useed = universe_seed; b->gal = cur_gal;
+    b->x = A.cam.px; b->y = A.cam.py; b->z = A.cam.pz;
+    snprintf(b->name, sizeof b->name, "%s", name);
+    toast(bms_save() ? "Bookmarked: %s" : "No SD card: bookmark not saved", b->name);
+}
+
+void bookmark_del(int i) {
+    if (i < 0 || i >= nbm) return;
+    memmove(&bms[i], &bms[i + 1], sizeof bms[0] * (nbm - i - 1));
+    nbm--;
+    bms_save();
+}
+
+void bookmark_go(int i) {
+    bookmark_t *b = &bms[i];
+    if (b->useed != universe_seed) universe_init(b->useed);
+    if (b->gal != cur_gal && b->gal >= 0 && b->gal < NGAL) galaxy_enter(b->gal);
+    A.cam.px = b->x; A.cam.py = b->y; A.cam.pz = b->z;
+    A.cam.speed = 0;
+    A.has_target = 0; A.autopilot = 0;
+    app_set_view(V_SPACE);
+}
+
+/* ---------------- startup ---------------- */
+void store_load(void) {
+    name_hook = lookup_name;
+    if (!plat_fs_ready()) return;
+    read_lines("settings.txt", set_line);
+    settings_apply();
+    read_lines("names.txt", name_line);
+    read_lines("bookmarks.txt", bm_line);
+    read_lines("log.txt", log_line);
+}
+
+/* ---------------- screenshots ---------------- */
+static int shot_next = 1;
+
+static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+
+void screenshot(void) {
+    if (!plat_fs_ready()) { toast("No SD card"); return; }
+    char fn[24];
+    for (;; shot_next++) {                     /* the first free number */
+        snprintf(fn, sizeof fn, "shot_%03d.bmp", shot_next);
+        void *t = plat_fopen(fn, 0);
+        if (!t) break;
+        plat_fclose(t);
+        if (shot_next > 9999) { toast("Too many screenshots"); return; }
+    }
+    void *f = plat_fopen(fn, 1);
+    if (!f) { toast("Could not write %s", fn); return; }
+    uint8_t h[54] = { 'B', 'M' };
+    uint32_t row = SCR_W * 3, size = row * SCR_H;
+    le32(h + 2, 54 + size); le32(h + 10, 54); le32(h + 14, 40);
+    le32(h + 18, SCR_W); le32(h + 22, SCR_H);
+    h[26] = 1; h[28] = 24;
+    le32(h + 34, size); le32(h + 38, 2835); le32(h + 42, 2835);
+    int ok = plat_fwrite(f, h, 54) == 54;
+    static uint8_t line[SCR_W * 3];
+    for (int y = SCR_H - 1; y >= 0 && ok; y--) {          /* BMP rows go bottom up, as B G R */
+        const uint16_t *p = &fb[y * SCR_W];
+        for (int x = 0; x < SCR_W; x++) {
+            uint16_t c = p[x];
+            int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+            line[x * 3] = (uint8_t)(b * 255 / 31);
+            line[x * 3 + 1] = (uint8_t)(g * 255 / 63);
+            line[x * 3 + 2] = (uint8_t)(r * 255 / 31);
+        }
+        ok = plat_fwrite(f, line, (int)row) == (int)row;
+    }
+    ok = plat_fclose(f) && ok;
+    if (ok) toast("Saved PicoSpace/%s", fn);
+    else toast("Screenshot failed");
+    shot_next++;
+}
+
+/* jump to another galaxy, at the usual starting point in its disc */
+void universe_jump(int g) {
+    galaxy_enter(g);
+    A.cam.px = 26000.0; A.cam.py = 20.0; A.cam.pz = 300.0;
+    A.cam.fw[0] = -1; A.cam.fw[1] = 0; A.cam.fw[2] = 0;
+    A.cam.up[0] = 0;  A.cam.up[1] = 1; A.cam.up[2] = 0;
+    A.cam.rt[0] = 0;  A.cam.rt[1] = 0; A.cam.rt[2] = 1;
+    A.cam.speed = 0;
+    A.has_target = 0; A.autopilot = 0;
+    toast("%s galaxy", gals[g].name);
+}

@@ -13,9 +13,20 @@ uint8_t arena[ARENA_BYTES] __attribute__((aligned(8)));
 
 static uint32_t last_ms;
 
+void toast_draw(void);
+int  toast_on(void);
+int  input_active(void);
+void input_key(int k);
+void input_draw(void);
+int  settings_save(void);
+
+/* seed 0: the universe seed from settings.txt */
 void app_init(uint32_t seed) {
     memset(&A, 0, sizeof A);
-    galaxy_init(seed);
+    store_load();
+    if (seed) S.seed = seed;
+    settings_apply();
+    universe_init(S.seed);
     /* start in the disc, about half way out, looking toward the core */
     A.cam.px = 26000.0; A.cam.py = 20.0; A.cam.pz = 300.0;
     A.cam.fw[0] = -1; A.cam.fw[1] = 0; A.cam.fw[2] = 0;
@@ -34,8 +45,72 @@ void app_set_view(int v) {
     case V_SPACE: space_enter(); break;
     case V_BODY: body_enter(); break;
     case V_MAP: map_enter(); break;
+    case V_JOURNAL: journal_enter(); break;
     default: break;
     }
+}
+
+/* ---------------- settings (F10) ---------------- */
+static int set_on, set_sel;
+static uint32_t set_seed0;
+#define NSET 9
+
+static void settings_key(int k) {
+    int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
+    if (k == K_UP) set_sel = (set_sel + NSET - 1) % NSET;
+    if (k == K_DOWN) set_sel = (set_sel + 1) % NSET;
+    if (k == K_ENTER || k == ' ') d = 1;
+    if (d) switch (set_sel) {
+        case 0: S.seed += d; if (!S.seed) S.seed += d; break;
+        case 1: S.fov += 5 * d; break;
+        case 2: S.bright += d; if (S.bright < -8) S.bright = -8; if (S.bright > 8) S.bright = 8; break;
+        case 3: S.glow += 25 * d; if (S.glow < 0) S.glow = 0; if (S.glow > 250) S.glow = 250; break;
+        case 4: S.hud = !S.hud; break;
+        case 5: S.fps = !S.fps; break;
+        case 6: S.dso = !S.dso; break;
+        case 7: S.anim = !S.anim; break;
+        case 8: S.autoenter = !S.autoenter; break;
+        }
+    settings_apply();
+    if (k == K_ESC || k == K_F10) {
+        set_on = 0;
+        if (S.seed != set_seed0) {
+            universe_init(S.seed);
+            universe_jump(0);
+            app_set_view(V_SPACE);
+        }
+        if (!settings_save()) toast("No SD card: settings not saved");
+    }
+}
+
+static void settings_draw(void) {
+    static const char *const ON[] = { "off", "on" };
+    char v[NSET][16];
+    snprintf(v[0], 16, "%u", (unsigned)S.seed);
+    snprintf(v[1], 16, "%d deg", S.fov);
+    snprintf(v[2], 16, "%+.2f mag", S.bright * 0.25f);
+    snprintf(v[3], 16, "%d%%", S.glow);
+    snprintf(v[4], 16, "%s", ON[S.hud]);
+    snprintf(v[5], 16, "%s", ON[S.fps]);
+    snprintf(v[6], 16, "%s", ON[S.dso]);
+    snprintf(v[7], 16, "%s", ON[S.anim]);
+    snprintf(v[8], 16, "%s", ON[S.autoenter]);
+    static const char *const L[NSET] = { "Universe seed", "Field of view", "Star brightness", "Milky Way glow",
+                                         "HUD", "Frame rate", "Deep-sky objects", "Variable stars blink",
+                                         "Enter system on arrival" };
+    int w = 270, h = 40 + NSET * 14 + 16, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
+    gfx_fill(x, y, w, h, C_BLACK);
+    gfx_line(x, y, x + w - 1, y, C_ACCENT);
+    gfx_line(x, y + h - 1, x + w - 1, y + h - 1, C_ACCENT);
+    gfx_text(x + 8, y + 6, "SETTINGS", C_ACCENT);
+    for (int i = 0; i < NSET; i++) {
+        int yy = y + 26 + i * 14;
+        if (i == set_sel) gfx_fill(x + 4, yy - 1, w - 8, 13, rgb565(25, 45, 70));
+        gfx_text(x + 10, yy, L[i], i == set_sel ? C_TEXT : C_DIM);
+        gfx_text(x + w - 10 - FONT_W * (int)strlen(v[i]), yy, v[i], i == set_sel ? C_ACCENT : C_TEXT);
+    }
+    gfx_text(x + 8, y + h - 16, S.seed != set_seed0 ? "New seed: a new universe on close" : "Arrows change   ESC/F10 save",
+             S.seed != set_seed0 ? C_WARN : C_DIM);
 }
 
 void app_frame(void) {
@@ -50,7 +125,13 @@ void app_frame(void) {
     uint32_t t0 = plat_us();
     int k;
     uint32_t tk = plat_us();
+    int shot = 0;
     while ((k = plat_key()) >= 0) {
+        if (k == K_F5) { shot = 1; continue; }
+        if (input_active()) { input_key(k); continue; }
+        if (k == K_F10 && !set_on) { set_on = 1; set_seed0 = S.seed; continue; }
+        if (set_on) { settings_key(k); continue; }
+        if (k >= 'A' && k <= 'Z') k += 32;              /* commands ignore shift */
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }
         if (k == 'p') { A.perf = !A.perf; continue; }
         if (A.help && k == K_ESC) { A.help = 0; continue; }
@@ -59,18 +140,25 @@ void app_frame(void) {
         case V_SYSTEM: system_key(k); break;
         case V_BODY: body_key(k); break;
         case V_MAP: map_key(k); break;
+        case V_JOURNAL: journal_key(k); break;
         }
     }
     prof_acc[PF_KEYS] += plat_us() - tk;
     /* free flight and the map prepare their frame while the last one is still
      * being sent, and wait themselves; the other views draw straight away */
     if (A.view != V_SPACE && A.view != V_MAP) plat_wait();
+    if (set_on || input_active()) A.dt = 0;          /* modal: the world pauses */
+    static int over_last;
+    int over_now = set_on || input_active() || toast_on() || A.perf;
+    A.overlay = over_now || over_last;
+    over_last = over_now;
     uint32_t tv = plat_us();
     switch (A.view) {
     case V_SPACE: space_frame(); break;
     case V_SYSTEM: system_frame(); break;
     case V_BODY: body_frame(); break;
     case V_MAP: map_frame(); break;
+    case V_JOURNAL: journal_frame(); break;
     }
     if (A.view != V_SPACE) prof_acc[PF_VIEW] += plat_us() - tv;
     if (A.perf) {
@@ -94,6 +182,10 @@ void app_frame(void) {
         gfx_textf(SCR_W - 115, 30 + 12 * PF__N, C_DIM, "%d MHz", (int)plat_mhz());
     }
     (void)t0;
+    if (set_on) settings_draw();
+    input_draw();
+    if (shot) { plat_wait(); screenshot(); }       /* before the toast, so it isn't in the picture */
+    toast_draw();
     for (int i = 0; i < PF__N; i++) prof_acc[i] = 0;
     plat_present(fb);
 }
@@ -115,5 +207,6 @@ void fmt_dist_ly(char *buf, int len, double ly) {
     if (ly < 0.002) snprintf(buf, len, "%.1f AU", ly * 63241.1);
     else if (ly < 10) snprintf(buf, len, "%.3f ly", ly);
     else if (ly < 10000) snprintf(buf, len, "%.1f ly", ly);
-    else snprintf(buf, len, "%.1f kly", ly / 1000.0);
+    else if (ly < 1e6) snprintf(buf, len, "%.1f kly", ly / 1000.0);
+    else snprintf(buf, len, "%.2f Mly", ly / 1e6);
 }
