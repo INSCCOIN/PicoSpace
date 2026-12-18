@@ -2,3 +2,4 @@ build/
 platform/desktop/picospace
 *.png
 sdcard/
+!docs/screens/*.png
