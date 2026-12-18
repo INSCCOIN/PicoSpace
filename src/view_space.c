@@ -222,6 +222,16 @@ void space_key(int k) {
     }
     case K_ESC: A.has_target = 0; A.autopilot = 0; break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
+    case '+': case '=':                  /* a tap steps the speed; holding keeps accelerating */
+        A.autopilot = 0;
+        A.cam.speed = A.cam.speed < 1e-7 ? 1e-7 : A.cam.speed * 2;
+        if (A.cam.speed > 5000) A.cam.speed = 5000;
+        break;
+    case '-':
+        A.autopilot = 0;
+        A.cam.speed /= 2;
+        if (A.cam.speed < 1e-7) A.cam.speed = 0;
+        break;
     case 'g': app_set_view(V_MAP); break;
     default: break;
     }
@@ -249,12 +259,12 @@ static void update(float dt) {
     if (plat_held(K_DOWN))  { pitch(-turn); manual = 1; }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
-    if (plat_held('w')) {
+    if (plat_held('+') || plat_held('=')) {
         A.autopilot = 0;
         A.cam.speed = (A.cam.speed < 1e-7 ? 1e-7 : A.cam.speed) * pow(5.0, dt);
         if (A.cam.speed > 5000) A.cam.speed = 5000;
     }
-    if (plat_held('s')) {
+    if (plat_held('-')) {
         A.autopilot = 0;
         A.cam.speed /= pow(5.0, dt);
         if (A.cam.speed < 1e-7) A.cam.speed = 0;
@@ -442,7 +452,7 @@ static void draw_hud(void) {
 static const char *const HELP[] = {
     "FREE FLIGHT",
     "Arrows    turn          Q/E  roll",
-    "W / S     faster / slower",
+    "+ / -     faster / slower",
     "Space     stop",
     "TAB       target nearest stars",
     "ENTER     fly to target / enter system",

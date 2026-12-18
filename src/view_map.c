@@ -40,7 +40,7 @@ void map_key(int k) {
 static const char *const HELP[] = {
     "GALAXY MAP",
     "Arrows    move the cursor",
-    "Z / X     zoom in / out  (also + -)",
+    "Z / X     zoom in / out  (also + / -)",
     "C         centre on your position",
     "ENTER     jump to the cursor",
     "N / P     next / previous galaxy seed",

@@ -54,8 +54,8 @@ void system_key(int k) {
     switch (k) {
     case K_LEFT:  A.sel = (A.sel + n - 1) % n; break;
     case K_RIGHT: A.sel = (A.sel + 1) % n; break;
-    case ',': if (A.warp > 1) A.warp--; break;
-    case '.': if (A.warp < NWARP - 1) A.warp++; if (A.warp == 0) A.warp = 1; break;
+    case '-': if (A.warp > 1) A.warp--; break;
+    case '+': case '=': if (A.warp < NWARP - 1) A.warp++; if (A.warp == 0) A.warp = 1; break;
     case ' ':
         if (A.warp) { saved_warp = A.warp; A.warp = 0; } else A.warp = saved_warp;
         break;
@@ -146,7 +146,7 @@ static const char *const HELP[] = {
     "Left/Right  select star or planet",
     "Up/Down     zoom        F  fit selected",
     "Q/E         rotate      W/S  tilt",
-    ", / .       time slower / faster",
+    "- / +       time slower / faster",
     "Space       pause time",
     "ENTER       close-up of selection",
     "ESC         back to free flight",

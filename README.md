@@ -49,12 +49,12 @@ Run `picospace --stats` on the desktop build to print the star and planet statis
 
 ## Controls
 
-Press **H** in any view for help.
+Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md).
 
 | View | Keys |
 |---|---|
-| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · G: galaxy map |
-| Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · `,` / `.`: time slower/faster · Space: pause · ENTER: close-up · ESC: leave |
+| Free flight | Arrows: turn · Q/E: roll · +/-: faster/slower · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · G: galaxy map |
+| Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
 | Galaxy map | Arrows: move cursor · Z/X: zoom · C: centre on you · ENTER: jump · N/P: next/previous galaxy seed · ESC: back |
 
