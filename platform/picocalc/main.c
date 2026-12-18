@@ -9,6 +9,7 @@
 #include "hardware/spi.h"
 #include "hardware/i2c.h"
 #include "hardware/dma.h"
+#include "hardware/structs/dma.h"
 #include "hardware/sync.h"
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
@@ -78,10 +79,34 @@ static void lcd_init(void) {
 }
 
 static int dma_ch = -1;
+static volatile int sending;
+static const uint16_t *sending_fb;
 static void kbd_service(void);
+
+/* Frames go out by DMA. plat_present starts the transfer and returns at once,
+ * so the next frame's work that does not touch the framebuffer (movement,
+ * star generation, the Milky Way glow) overlaps the ~50 ms the panel needs. */
+void plat_wait(void) {
+    if (!sending) return;
+    while (dma_channel_is_busy(dma_ch)) kbd_service();
+    while (spi_is_busy(LCD_SPI)) tight_loop_contents();
+    while (spi_is_readable(LCD_SPI)) (void)spi_get_hw(LCD_SPI)->dr;
+    spi_get_hw(LCD_SPI)->icr = SPI_SSPICR_RORIC_BITS;
+    spi_set_format(LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    cs_hi();
+    sending = 0;
+}
+
+/* Rows the DMA has already read can be redrawn while it sends the rest. */
+void plat_wait_rows(int y) {
+    if (!sending) return;
+    uintptr_t need = (uintptr_t)(sending_fb + (y + 1) * SCR_W);
+    while (dma_channel_is_busy(dma_ch) && (uintptr_t)dma_hw->ch[dma_ch].read_addr < need) kbd_service();
+}
 
 void plat_present(const uint16_t *f) {
     uint8_t b[4];
+    plat_wait();
     cs_lo();
     b[0] = 0; b[1] = 0; b[2] = (SCR_W - 1) >> 8; b[3] = (SCR_W - 1) & 255; reg(0x2A, b, 4);
     b[0] = 0; b[1] = 0; b[2] = (SCR_H - 1) >> 8; b[3] = (SCR_H - 1) & 255; reg(0x2B, b, 4);
@@ -95,14 +120,9 @@ void plat_present(const uint16_t *f) {
     channel_config_set_read_increment(&c, true);
     channel_config_set_write_increment(&c, false);
     channel_config_set_dreq(&c, spi_get_dreq(LCD_SPI, true));
+    sending = 1;
+    sending_fb = f;
     dma_channel_configure(dma_ch, &c, &spi_get_hw(LCD_SPI)->dr, f, SCR_W * SCR_H, true);
-    /* the keyboard is polled while the frame streams out */
-    while (dma_channel_is_busy(dma_ch)) kbd_service();
-    while (spi_is_busy(LCD_SPI)) tight_loop_contents();
-    while (spi_is_readable(LCD_SPI)) (void)spi_get_hw(LCD_SPI)->dr;
-    spi_get_hw(LCD_SPI)->icr = SPI_SSPICR_RORIC_BITS;
-    spi_set_format(LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
-    cs_hi();
     kbd_service();
 }
 
@@ -175,9 +195,11 @@ int plat_key(void) {
 int plat_held(int key) { return held[key & 255]; }
 int plat_battery(void) { return bat_pct; }
 uint32_t plat_ms(void) { return to_ms_since_boot(get_absolute_time()); }
+uint32_t plat_us(void) { return time_us_32(); }
 
 /* ---------------- CPU speed ----------------
- * 200 MHz needs a little more core voltage and a slower flash divider. */
+ * 225 MHz: SPI then runs at clk_peri/6 = 37.5 MHz, the panel's rated speed in
+ * PicoMarket/CalcIDE. Needs a little more core voltage and a slower flash clock. */
 static void __no_inline_not_in_flash_func(flash_div)(int div) {
     uint32_t t = qmi_hw->m[0].timing;
     qmi_hw->m[0].timing = (t & ~QMI_M0_TIMING_CLKDIV_BITS) | ((uint32_t)div << QMI_M0_TIMING_CLKDIV_LSB);
@@ -185,19 +207,19 @@ static void __no_inline_not_in_flash_func(flash_div)(int div) {
     __asm volatile("dsb; isb" ::: "memory");
 }
 
-static void set_cpu_200(void) {
+static void set_cpu(void) {
     uint vco, p1, p2;
-    if (!check_sys_clock_khz(200000, &vco, &p1, &p2)) return;
-    vreg_set_voltage(VREG_VOLTAGE_1_15);
+    if (!check_sys_clock_khz(225000, &vco, &p1, &p2)) return;
+    vreg_set_voltage(VREG_VOLTAGE_1_20);
     busy_wait_us_32(1000);
-    flash_div(2);
+    flash_div(3);
     uint32_t irq = save_and_disable_interrupts();
     set_sys_clock_pll(vco, p1, p2);
     restore_interrupts(irq);
 }
 
 int main(void) {
-    set_cpu_200();
+    set_cpu();
     lcd_init();
     kbd_init();
     app_init(1);

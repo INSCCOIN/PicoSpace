@@ -55,7 +55,6 @@ void map_frame(void) {
     if (plat_held(K_UP))    A.mz -= pan;
     if (plat_held(K_DOWN))  A.mz += pan;
 
-    gfx_clear(C_BLACK);
     haze_t hz;
     haze_init(&hz, arena, MAP_HZ, MAP_HZ);
     float zk = A.mzoom * (float)MAP_HZ / SCR_W;
@@ -66,10 +65,12 @@ void map_frame(void) {
         float hy = (bg_pts[i].z * 2.0f - qz) * zk + MAP_HZ / 2;
         if (hx < -1 || hy < -1 || hx > MAP_HZ + 1 || hy > MAP_HZ + 1) continue;
         uint16_t c = bg_pts[i].col;
-        haze_add(&hz, hx, hy, ((c >> 8) & 0xF8) * w, ((c >> 3) & 0xFC) * w, ((c << 3) & 0xF8) * w);
+        haze_add1(&hz, (int)hx, (int)hy, (int)(((c >> 8) & 0xF8) * w), (int)(((c >> 3) & 0xFC) * w),
+                  (int)(((c << 3) & 0xF8) * w));
     }
     haze_blur(&hz, 1);
-    haze_blit(&hz, 1.0f);
+    haze_blit(&hz, 1.0f);              /* clears the screen, chasing the DMA of the last frame */
+    plat_wait();                       /* the whole framebuffer is free from here on */
 
     /* you are here, with the direction you face */
     int yx = 160 + (int)((A.cam.px - A.mx) * A.mzoom), yy = 160 + (int)((A.cam.pz - A.mz) * A.mzoom);

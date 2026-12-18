@@ -28,6 +28,7 @@ static uint32_t nseed;
 static uint8_t atm_r, atm_g, atm_b;
 static int amb;                   /* ambient light (night side glow), 0..255 */
 static int ring_on;
+static int body_dirty;            /* everything but the turning globe must be redrawn */
 static uint8_t ring_r, ring_g, ring_b;
 
 /* ---------------- noise ---------------- */
@@ -270,6 +271,8 @@ static void setup(void) {
 void body_enter(void) {
     rot = 0;
     spin_rate = 1.0f;
+    body_dirty = 1;
+    plat_wait();
     gfx_clear(C_BLACK);
     gfx_text(110, 154, "Rendering surface...", C_DIM);
     plat_present(fb);
@@ -288,7 +291,7 @@ void body_key(int k) {
 }
 
 /* ---------------- drawing ---------------- */
-static void ring_pass(int front) {
+static void ring_pass(int front, int disc_only) {
     float ct = cosf(tilt_v), st = sinf(tilt_v), cr = cosf(roll_v), sr = sinf(roll_v);
     for (float s = 1.28f; s < 2.0f; s += 0.75f / GR) {
         uint32_t h = (uint32_t)(s * 400) * 2654435761u ^ nseed;
@@ -296,13 +299,15 @@ static void ring_pass(int front) {
         if (s > 1.66f && s < 1.71f) dens = 0.05f;      /* a gap */
         dens = 0.25f + 0.75f * dens;
         int steps = (int)(6.2831853f * s * GR * 0.9f);
-        float da = 6.2831853f / steps;
+        float da = 6.2831853f / steps, cd = cosf(da), sd = sinf(da), ca = 1, sa = 0;
         for (int i = 0; i < steps; i++) {
-            float a = i * da, bx = cosf(a) * s, bz = sinf(a) * s;
+            float bx = ca * s, bz = sa * s;
+            float t = ca * cd - sa * sd; sa = sa * cd + ca * sd; ca = t;    /* rotate by da */
             float ry = -bz * st, nz = bz * ct;
             if ((nz >= 0) != front) continue;
             float nx = bx * cr - ry * sr, ny = bx * sr + ry * cr;
-            int px = GCX + (int)(nx * GR), py = GCY - (int)(ny * GR);
+            int px = (int)(GCX + 0.5f + nx * GR), py = (int)(GCY + 0.5f - ny * GR);   /* round, not truncate */
+            if (disc_only && (px - GCX) * (px - GCX) + (py - GCY) * (py - GCY) > GR * GR) continue;
             float k = dens * 0.42f;
             gfx_add(px, py, (int)(ring_r * k), (int)(ring_g * k), (int)(ring_b * k));
         }
@@ -459,19 +464,34 @@ void body_frame(void) {
     if (plat_held(K_LEFT))  spin_rate = clampf(spin_rate / powf(3, A.dt), 0.05f, 40);
     rot += (uint16_t)(A.dt * spin_rate * 65536.0f / 24.0f);
 
+    /* Only the globe turns. The rest of the picture stays in the framebuffer
+     * from frame to frame and is redrawn only when something else changes. */
+    static int last_help;
+    int bh = A.sel == 0 && A.star.kind == SK_BH, ns = A.sel == 0 && A.star.kind == SK_NS;
+    if (A.help != last_help || A.help || ns) body_dirty = 1;
+    last_help = A.help;
+    if (!body_dirty) {
+        if (!bh) {
+            draw_globe();
+            if (ring_on) ring_pass(1, 1);
+        }
+        return;
+    }
+    body_dirty = 0;
+
     gfx_clear(C_BLACK);
     for (int i = 0; i < 120; i++) {
         uint32_t h = (uint32_t)(i * 2654435761u) ^ nseed;
         int b = 20 + (h >> 24) % 45;
         gfx_add((h & 0xFFFF) % SCR_W, ((h >> 12) & 0xFFFF) % 190, b, b, b + 10);
     }
-    if (A.sel == 0 && A.star.kind == SK_BH) draw_black_hole();
+    if (bh) draw_black_hole();
     else {
         if (A.sel == 0) draw_star_extras();
-        if (ring_on) ring_pass(0);
+        if (ring_on) ring_pass(0, 0);
         draw_globe();
-        if (ring_on) ring_pass(1);
-        if (A.sel == 0 && A.star.kind == SK_NS) {
+        if (ring_on) ring_pass(1, 0);
+        if (ns) {
             gfx_line_add(GCX - 60, GCY - 100, GCX + 60, GCY + 100, 120, 160, 255);
             gfx_line_add(GCX - 59, GCY - 100, GCX + 61, GCY + 100, 60, 80, 160);
         }

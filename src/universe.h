@@ -39,6 +39,7 @@ void   galaxy_init(uint32_t seed);
 double galaxy_density(double x, double y, double z);         /* stars per ly^3 */
 int    sector_count(int32_t sx, int32_t sy, int32_t sz);
 void   star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx);
+void   star_gen_lite(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx);   /* physics only, no names */
 const char *galaxy_region(double x, double y, double z);      /* "Kessa Arm" etc. */
 const char *star_kind_name(int kind);
 const char *galaxy_name(void);

@@ -70,8 +70,10 @@ make -j
 Hold BOOTSEL while plugging the Pico in, then copy `build/picospace.uf2` (or the prebuilt
 `dist/picospace.uf2`) onto the drive that appears.
 
-The firmware runs the CPU at 200 MHz and sends frames to the LCD by DMA over SPI. It polls the
-keyboard on I²C while each frame is being sent. The LCD and keyboard code follows PicoMarket and
+The firmware runs the CPU at 225 MHz, so the LCD's SPI bus runs at 37.5 MHz. Frames go to the LCD by
+DMA. While a frame is being sent, the next one is already being prepared: movement, star generation
+and the Milky Way glow are computed, and the glow is redrawn into rows the DMA has already sent. Close-ups redraw
+only the turning globe. Press **P** in any view to show frame and work times. The LCD and keyboard code follows PicoMarket and
 CalcIDE.
 
 ### Memory budget (RP2350, 520 KB SRAM)
@@ -97,6 +99,8 @@ For scripted screenshots:
 ```bash
 ./picospace --script "wait:500 key:tab key:enter wait:9000 shot:system.png"
 ```
+
+`--bench` times each view (desktop microseconds, useful for comparing changes).
 
 To start inside a given system, use `--goto SX SY SZ IDX`. `--stats` prints the coordinates of some
 interesting systems.

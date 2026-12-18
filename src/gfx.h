@@ -37,5 +37,6 @@ int  gfx_textf(int x, int y, uint16_t c, const char *fmt, ...);
 typedef struct { uint16_t *buf; int w, h; } haze_t;
 void haze_init(haze_t *hz, void *mem, int w, int h);
 void haze_add(haze_t *hz, float x, float y, float r, float g, float b);  /* x,y in haze cells */
+void haze_add1(haze_t *hz, int x, int y, int r, int g, int b);         /* nearest cell */
 void haze_blur(haze_t *hz, int passes);
-void haze_blit(haze_t *hz, float gain);
+void haze_blit(haze_t *hz, float gain);   /* overwrites the framebuffer */

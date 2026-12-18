@@ -95,21 +95,25 @@ void gfx_disc(int cx, int cy, int rad, uint16_t c) {
 }
 
 void gfx_glow(float cx, float cy, float rad, int r, int g, int b) {
+    static uint8_t lut[256];          /* falloff by (distance/rad)^2, 0..8.5 in 1/30 steps */
+    if (!lut[0]) for (int i = 0; i < 256; i++) { float q = i / 30.0f; lut[i] = (uint8_t)(255 / (1 + q * q * 0.6f)); }
     if (rad < 0.6f) { gfx_add((int)cx, (int)cy, r, g, b); return; }
-    int R = (int)(rad * 2.5f) + 1;
-    if (R > 160) R = 160;
+    if (rad > 64) rad = 64;
+    int R = (int)(rad * 2.92f) + 1;
     int x0 = (int)cx, y0 = (int)cy;
-    float k = 1.0f / (rad * rad);
+    int k = (int)(30.0f * 65536.0f / (rad * rad));    /* d2 -> lut index, 16.16 */
     for (int y = -R; y <= R; y++) {
         int py = y0 + y;
         if ((unsigned)py >= SCR_H) continue;
-        for (int x = -R; x <= R; x++) {
-            int px = x0 + x;
-            if ((unsigned)px >= SCR_W) continue;
-            float d2 = (float)(x * x + y * y) * k;
-            float f = 1.0f / (1.0f + d2 * d2 * 0.6f);   /* bright core, soft wings */
-            if (f < 0.02f) continue;
-            gfx_add(px, py, (int)(r * f), (int)(g * f), (int)(b * f));
+        int span = (int)sqrtf((float)(R * R - y * y));
+        int xa = x0 - span < 0 ? 0 : x0 - span, xb = x0 + span >= SCR_W ? SCR_W - 1 : x0 + span;
+        for (int px = xa; px <= xb; px++) {
+            int dx = px - x0;
+            uint32_t i = (uint32_t)((int64_t)(dx * dx + y * y) * k >> 16);
+            if (i > 255) continue;
+            int f = lut[i];
+            if (f < 5) continue;
+            gfx_add(px, py, (r * f) >> 8, (g * f) >> 8, (b * f) >> 8);
         }
     }
 }
@@ -162,6 +166,15 @@ static inline void hz_put(haze_t *hz, int x, int y, float w, float r, float g, f
     v = p[2] + (int)(b * w); p[2] = (uint16_t)(v > 65535 ? 65535 : v);
 }
 
+void haze_add1(haze_t *hz, int x, int y, int r, int g, int b) {
+    if ((unsigned)x >= (unsigned)hz->w || (unsigned)y >= (unsigned)hz->h) return;
+    uint16_t *p = &hz->buf[(y * hz->w + x) * 3];
+    int v;
+    v = p[0] + r; p[0] = (uint16_t)(v > 65535 ? 65535 : v);
+    v = p[1] + g; p[1] = (uint16_t)(v > 65535 ? 65535 : v);
+    v = p[2] + b; p[2] = (uint16_t)(v > 65535 ? 65535 : v);
+}
+
 void haze_add(haze_t *hz, float x, float y, float r, float g, float b) {
     x -= 0.5f; y -= 0.5f;
     int ix = (int)floorf(x), iy = (int)floorf(y);
@@ -172,40 +185,47 @@ void haze_add(haze_t *hz, float x, float y, float r, float g, float b) {
     hz_put(hz, ix + 1, iy + 1, fx * fy,             r, g, b);
 }
 
-/* 3x3 box blur, run `passes` times: turns single points into soft glow. */
+/* [1 2 1] blur in both directions, run `passes` times: points become soft glow. */
 void haze_blur(haze_t *hz, int passes) {
-    int W = hz->w, H = hz->h;
+    int W = hz->w, H = hz->h, W3 = W * 3;
     uint16_t tmp[200 * 3];
     for (int p = 0; p < passes; p++) {
         for (int y = 0; y < H; y++) {
-            uint16_t *row = &hz->buf[y * W * 3];
-            memcpy(tmp, row, (size_t)W * 3 * 2);
-            for (int x = 0; x < W; x++)
-                for (int k = 0; k < 3; k++) {
-                    int a = x > 0 ? tmp[(x - 1) * 3 + k] : 0, b = x < W - 1 ? tmp[(x + 1) * 3 + k] : 0;
-                    row[x * 3 + k] = (uint16_t)((a + 2 * tmp[x * 3 + k] + b) >> 2);
-                }
+            uint16_t *row = &hz->buf[y * W3];
+            memcpy(tmp, row, (size_t)W3 * 2);
+            for (int k = 0; k < 3; k++) {
+                row[k] = (uint16_t)((2 * tmp[k] + tmp[3 + k]) >> 2);
+                row[W3 - 3 + k] = (uint16_t)((tmp[W3 - 6 + k] + 2 * tmp[W3 - 3 + k]) >> 2);
+            }
+            for (int i = 3; i < W3 - 3; i++) row[i] = (uint16_t)((tmp[i - 3] + 2 * tmp[i] + tmp[i + 3]) >> 2);
         }
-        for (int x = 0; x < W; x++) {
-            for (int y = 0; y < H; y++)
-                for (int k = 0; k < 3; k++) tmp[y * 3 + k] = hz->buf[(y * W + x) * 3 + k];
-            for (int y = 0; y < H; y++)
-                for (int k = 0; k < 3; k++) {
-                    int a = y > 0 ? tmp[(y - 1) * 3 + k] : 0, b = y < H - 1 ? tmp[(y + 1) * 3 + k] : 0;
-                    hz->buf[(y * W + x) * 3 + k] = (uint16_t)((a + 2 * tmp[y * 3 + k] + b) >> 2);
-                }
+        /* vertical: walk rows, keeping the previous original row */
+        uint16_t prev[200 * 3];
+        memcpy(prev, hz->buf, (size_t)W3 * 2);
+        for (int i = 0; i < W3; i++) hz->buf[i] = (uint16_t)((2 * prev[i] + hz->buf[W3 + i]) >> 2);
+        for (int y = 1; y < H; y++) {
+            uint16_t *row = &hz->buf[y * W3];
+            const uint16_t *next = y < H - 1 ? row + W3 : NULL;
+            memcpy(tmp, row, (size_t)W3 * 2);
+            for (int i = 0; i < W3; i++) row[i] = (uint16_t)((prev[i] + 2 * tmp[i] + (next ? next[i] : 0)) >> 2);
+            memcpy(prev, tmp, (size_t)W3 * 2);
         }
     }
 }
 
-/* Bilinear upscale onto the framebuffer, additive, with soft tone-mapping. */
+/* Upscale the haze onto the framebuffer. It REPLACES what is there, so it is
+ * drawn first and doubles as the screen clear. It may start while the last
+ * frame is still being sent: each row waits until the DMA has passed it. Work is done on a 160x160 grid
+ * (bilinear from the haze), each grid cell filling a 2x2 block of pixels. */
+#define HG 160
 void haze_blit(haze_t *hz, float gain) {
-    static uint8_t xi0[SCR_W], xi1[SCR_W], xw[SCR_W];
+    static uint8_t xi0[HG], xi1[HG], xw[HG];
     static int built_w;
+    static uint16_t rowc[HG];
     int W = hz->w, H = hz->h;
     if (built_w != W) {
-        for (int x = 0; x < SCR_W; x++) {
-            int fx = ((x * 2 + 1) * W * 128) / SCR_W - 128;
+        for (int x = 0; x < HG; x++) {
+            int fx = ((x * 2 + 1) * W * 128) / HG - 128;
             if (fx < 0) fx = 0;
             xi0[x] = (uint8_t)(fx >> 8); xw[x] = (uint8_t)(fx & 255);
             xi1[x] = (uint8_t)((fx >> 8) + 1 < W ? (fx >> 8) + 1 : W - 1);
@@ -213,28 +233,27 @@ void haze_blit(haze_t *hz, float gain) {
         built_w = W;
     }
     uint32_t g16 = (uint32_t)(gain * 256.0f);
-    for (int y = 0; y < SCR_H; y++) {
-        int fy = ((y * 2 + 1) * H * 128) / SCR_H - 128;
+    for (int gy = 0; gy < HG; gy++) {
+        int fy = ((gy * 2 + 1) * H * 128) / HG - 128;
         if (fy < 0) fy = 0;
         int y0 = fy >> 8;
         uint32_t wy = (uint32_t)(fy & 255);
         int y1 = y0 + 1 < H ? y0 + 1 : H - 1;
         const uint16_t *r0 = &hz->buf[y0 * W * 3], *r1 = &hz->buf[y1 * W * 3];
-        uint16_t *out = &fb[y * SCR_W];
-        for (int x = 0; x < SCR_W; x++) {
+        for (int x = 0; x < HG; x++) {
             const uint16_t *a0 = &r0[xi0[x] * 3], *a1 = &r0[xi1[x] * 3], *b0 = &r1[xi0[x] * 3], *b1 = &r1[xi1[x] * 3];
             uint32_t wx = xw[x];
-            int c[3];
+            uint32_t v[3];
             for (int k = 0; k < 3; k++) {
                 uint32_t a = (a0[k] * (256 - wx) + a1[k] * wx) >> 8;
                 uint32_t b = (b0[k] * (256 - wx) + b1[k] * wx) >> 8;
-                uint32_t v = ((a * (256 - wy) + b * wy) >> 8) * g16 >> 8;
-                c[k] = tone_lut[v > 1023 ? 1023 : v];
+                uint32_t t = ((a * (256 - wy) + b * wy) >> 8) * g16 >> 8;
+                v[k] = tone_lut[t > 1023 ? 1023 : t];
             }
-            if (!(c[0] | c[1] | c[2])) continue;
-            uint16_t p = out[x];
-            int pr = ((p >> 8) & 0xF8) + c[0], pg = ((p >> 3) & 0xFC) + c[1], pb = ((p << 3) & 0xF8) + c[2];
-            out[x] = rgb565(pr > 255 ? 255 : pr, pg > 255 ? 255 : pg, pb > 255 ? 255 : pb);
+            rowc[x] = rgb565((int)v[0], (int)v[1], (int)v[2]);
         }
+        plat_wait_rows(gy * 2 + 1);              /* chase the DMA still sending the last frame */
+        uint32_t *o0 = (uint32_t *)&fb[(gy * 2) * SCR_W], *o1 = (uint32_t *)&fb[(gy * 2 + 1) * SCR_W];
+        for (int x = 0; x < HG; x++) { uint32_t c = rowc[x] | ((uint32_t)rowc[x] << 16); o0[x] = c; o1[x] = c; }
     }
 }

@@ -63,6 +63,9 @@ int plat_key(void) {
 }
 int plat_held(int key) { return held[key & 255]; }
 int plat_battery(void) { return -1; }
+uint32_t plat_us(void) { return headless ? vclock * 1000u : (uint32_t)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()); }
+void plat_wait(void) {}
+void plat_wait_rows(int y) { (void)y; }
 
 void plat_present(const uint16_t *f) {
     last_fb = f;
@@ -180,6 +183,38 @@ static void stats(uint32_t seed) {
     for (int i = 0; i < PT__N; i++) printf("  %-9s %d\n", pt[i], ptype[i]);
 }
 
+/* time frames of each view; numbers are desktop µs, useful as ratios */
+#include <time.h>
+static double now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+static void bench_run(const char *name, int frames) {
+    double t0 = now_us();
+    for (int i = 0; i < frames; i++) { vclock += 33; app_frame(); }
+    printf("%-22s %8.0f us/frame\n", name, (now_us() - t0) / frames);
+}
+static void bench(uint32_t seed) {
+    headless = 1; vclock = 1000;
+    app_init(seed);
+    bench_run("space still", 60);
+    held[K_RIGHT] = 1; bench_run("space turning", 60); held[K_RIGHT] = 0;
+    A.cam.speed = 2000; bench_run("space fast flight", 60); A.cam.speed = 0;
+    A.cam.speed = 30; bench_run("space cruise 30ly/s", 60); A.cam.speed = 0;
+    star_t s; star_gen(&s, 1619, -2, 12, 1);
+    A.view = V_SYSTEM; system_enter(&s);
+    bench_run("system", 60);
+    A.sel = 6; app_set_view(V_BODY);
+    bench_run("close-up ringed giant", 60);
+    A.sel = 0; app_set_view(V_BODY);
+    bench_run("close-up star", 60);
+    app_set_view(V_MAP);
+    bench_run("galaxy map", 60);
+    double t0 = now_us();
+    for (int i = 0; i < 2000; i++) { int32_t x = 1600 + i % 40; sector_count(x, i / 40 % 5, i / 200); }
+    printf("%-22s %8.2f us\n", "sector_count", (now_us() - t0) / 2000);
+    t0 = now_us();
+    for (int i = 0; i < 2000; i++) star_gen(&s, 1625, 0, 18, i);
+    printf("%-22s %8.2f us\n", "star_gen", (now_us() - t0) / 2000);
+}
+
 int main(int argc, char **argv) {
     uint32_t seed = 1;
     char *script = NULL;
@@ -188,6 +223,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--goto") && i + 4 < argc) for (int k = 0; k < 4; k++) go[k] = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--bench")) { bench(seed); return 0; }
         else if (!strcmp(argv[i], "--stats")) { stats(seed); return 0; }
     }
     if (script) {

@@ -25,7 +25,7 @@ typedef struct {
 
 static cstar_t *cache;                   /* lives in the arena */
 static uint16_t *haze_mem;
-static int ncache, cache_ok;
+static int ncache, cache_ok, cache_gen;
 static int32_t csx, csy, csz;            /* sector the cache is centred on */
 static double cox, coy, coz;             /* cache origin, ly */
 static int under = -1;                   /* star under the reticle */
@@ -35,12 +35,20 @@ static int under_far;                    /* ...and which list it is in */
  * stars. Rebuilt a slice per frame into a second list when the camera moves. */
 #define FAR_R    8
 #define FAR_N    (2 * FAR_R + 1)
-#define FAR_MAX  1500
+#define FAR_MAX  1200
 #define FAR_LUM  1.0f
-#define FAR_STEP 700                     /* sectors scanned per frame */
+#define FAR_STEP 160                     /* sectors scanned per frame */
 static cstar_t *far_live, *far_build;
 static int nfar, nbuild, build_pos = -1;
 static int32_t fsx, fsy, fsz, bsx, bsy, bsz;
+
+/* pin-points along the Milky Way, found while the last frame is still being
+ * sent to the screen and drawn once it has gone */
+typedef struct { int16_t x, y; uint16_t col; } grain_t;
+#define GRAIN_MAX 3800
+static grain_t *grain;
+static int ngrain;
+static haze_t mw_haze;
 static int8_t order[125][3];             /* sector offsets, nearest first */
 
 static void build_order(void) {
@@ -60,7 +68,7 @@ static void cache_fill(void) {
         int32_t sx = csx + order[o][0], sy = csy + order[o][1], sz = csz + order[o][2];
         int n = sector_count(sx, sy, sz);
         for (int i = 0; i < n && ncache < CACHE_MAX; i++) {
-            star_gen(&s, sx, sy, sz, i);
+            star_gen_lite(&s, sx, sy, sz, i);
             cstar_t *c = &cache[ncache++];
             c->x = (float)(s.x - cox); c->y = (float)(s.y - coy); c->z = (float)(s.z - coz);
             c->lum = s.lum + (s.binary ? s.c_lum : 0);
@@ -70,6 +78,7 @@ static void cache_fill(void) {
         }
     }
     cache_ok = 1;
+    cache_gen++;
 }
 
 static void cache_update(void) {
@@ -90,7 +99,7 @@ static void far_step(int budget) {
         int32_t sx = bsx + dx, sy = bsy + dy, sz = bsz + dz;
         int n = sector_count(sx, sy, sz);
         for (int i = 0; i < n && nbuild < FAR_MAX; i++) {
-            star_gen(&s, sx, sy, sz, i);
+            star_gen_lite(&s, sx, sy, sz, i);
             float lum = s.lum + (s.binary ? s.c_lum : 0);
             if (lum < FAR_LUM) continue;
             cstar_t *c = &far_build[nbuild++];
@@ -105,12 +114,13 @@ static void far_step(int budget) {
             nfar = nbuild;
             fsx = bsx; fsy = bsy; fsz = bsz;
             build_pos = -1;
+            cache_gen++;
         }
     }
 }
 
 static void far_update(int all) {
-    if (build_pos < 0 && (abs(csx - fsx) > 1 || abs(csy - fsy) > 1 || abs(csz - fsz) > 1 || nfar < 0)) {
+    if (build_pos < 0 && (abs(csx - fsx) > 2 || abs(csy - fsy) > 2 || abs(csz - fsz) > 2 || nfar < 0)) {
         bsx = csx; bsy = csy; bsz = csz;
         nbuild = 0;
         build_pos = 0;
@@ -135,6 +145,7 @@ void space_enter(void) {
     haze_mem = (uint16_t *)(arena + CACHE_MAX * sizeof(cstar_t));
     far_live = (cstar_t *)((uint8_t *)haze_mem + HAZE_W * HAZE_W * 3 * 2);
     far_build = far_live + FAR_MAX;
+    grain = (grain_t *)(far_build + FAR_MAX);
     nfar = -1;
     build_pos = -1;
     cache_ok = 0;
@@ -314,30 +325,58 @@ static int project(float x, float y, float z, float *sx, float *sy, float *depth
     return 1;
 }
 
-static void draw_milky_way(void) {
-    haze_t hz;
-    haze_init(&hz, haze_mem, HAZE_W, HAZE_W);
-    float k = (float)HAZE_W / SCR_W;
+/* Accumulate the Milky Way into the haze buffer. Touches no framebuffer. */
+static void build_milky_way(void) {
+    haze_init(&mw_haze, haze_mem, HAZE_W, HAZE_W);
+    const float k = (float)HAZE_W / SCR_W;
     float qx = (float)A.cam.px, qy = (float)A.cam.py, qz = (float)A.cam.pz;   /* float is plenty here */
+    const float *R = A.cam.rt, *U = A.cam.up, *F = A.cam.fw;
+    ngrain = 0;
     for (int i = 0; i < NBG; i++) {
         float x = bg_pts[i].x * 2.0f - qx;
         float y = bg_pts[i].y * 2.0f - qy;
         float z = bg_pts[i].z * 2.0f - qz;
-        float sx, sy, dep;
-        if (!project(x, y, z, &sx, &sy, &dep)) continue;
-        if (sx < -20 || sx > SCR_W + 20 || sy < -20 || sy > SCR_H + 20) continue;
+        float cz = x * F[0] + y * F[1] + z * F[2];
+        if (cz <= 0) continue;
+        float inv = FOCAL / cz;
+        float sx = 160 + (x * R[0] + y * R[1] + z * R[2]) * inv;
+        float sy = 160 - (x * U[0] + y * U[1] + z * U[2]) * inv;
+        if (sx < 0 || sx >= SCR_W || sy < 0 || sy >= SCR_H) continue;
         float d2 = x * x + y * y + z * z;
         float w = 4.0e7f / (d2 + 1.0e8f);           /* softened inverse square */
         uint16_t c = bg_pts[i].col;
-        float r = ((c >> 8) & 0xF8) * w, g = ((c >> 3) & 0xFC) * w, b = ((c << 3) & 0xF8) * w;
-        haze_add(&hz, sx * k, sy * k, r, g, b);
-        /* a faint pin-point too, so the band has grain */
-        float f = w * 1.5f;
-        if (f > 0.6f) f = 0.6f;
-        gfx_add((int)sx, (int)sy, (int)(r / w * f), (int)(g / w * f), (int)(b / w * f));
+        int cr = (c >> 8) & 0xF8, cg = (c >> 3) & 0xFC, cb = (c << 3) & 0xF8;
+        haze_add1(&mw_haze, (int)(sx * k), (int)(sy * k), (int)(cr * w), (int)(cg * w), (int)(cb * w));
+        if (ngrain < GRAIN_MAX) {                   /* a faint pin-point too, so the band has grain */
+            float f = w * 1.5f;
+            if (f > 0.6f) f = 0.6f;
+            if (f > 0.04f) {
+                grain_t *g = &grain[ngrain++];
+                g->x = (int16_t)sx; g->y = (int16_t)sy;
+                g->col = rgb565((int)(cr * f), (int)(cg * f), (int)(cb * f));
+            }
+        }
     }
-    haze_blur(&hz, 2);
-    haze_blit(&hz, 1.0f);
+    haze_blur(&mw_haze, 2);
+}
+
+static void draw_milky_way(void) {
+    haze_blit(&mw_haze, 1.0f);                     /* also clears the screen, chasing the DMA */
+    plat_wait();                                   /* the whole framebuffer is ours now */
+    for (int i = 0; i < ngrain; i++) {
+        uint16_t c = grain[i].col;
+        gfx_add(grain[i].x, grain[i].y, (c >> 8) & 0xF8, (c >> 3) & 0xFC, (c << 3) & 0xF8);
+    }
+}
+
+/* log10 accurate to ~0.01, plenty for a brightness scale */
+static inline float fast_log10(float x) {
+    union { float f; uint32_t i; } u = { x };
+    float e = (float)(int)((u.i >> 23) & 255) - 127;
+    u.i = (u.i & 0x007FFFFF) | 0x3F800000;           /* mantissa in [1,2) */
+    float m = u.f;
+    float l2 = e + (-0.34484843f * m + 2.02466578f) * m - 0.67487759f;
+    return l2 * 0.30103f;
 }
 
 static float best_e;
@@ -356,7 +395,7 @@ static void draw_list(const cstar_t *list, int n, float cx, float cy, float cz, 
             if (d2 < 25) gfx_circle((int)sx, (int)sy, 2, rgb565(90, 60, 140));
         } else {
             float flux = c->lum / (d2 > 1e-10f ? d2 : 1e-10f);
-            float b = (log10f(flux) + 6.3f) / 3.4f;     /* rough magnitude scale */
+            float b = (fast_log10(flux) + 6.3f) / 3.4f;     /* rough magnitude scale */
             if (b <= 0.03f) continue;
             if (b <= 1) {
                 gfx_add((int)sx, (int)sy, (int)(c->r * b), (int)(c->g * b), (int)(c->b * b));
@@ -405,7 +444,12 @@ static void fmt_speed(char *b, int n, double ly_s) {
 static void draw_hud(void) {
     char buf[40];
     gfx_shade(0, 0, SCR_W, 15);
-    const char *reg = galaxy_region(A.cam.px, A.cam.py, A.cam.pz);
+    static char reg[40];
+    static int32_t rsx = 0x7FFFFFFF, rsy, rsz;
+    if (rsx != csx || rsy != csy || rsz != csz) {     /* only changes between sectors */
+        snprintf(reg, sizeof reg, "%s", galaxy_region(A.cam.px, A.cam.py, A.cam.pz));
+        rsx = csx; rsy = csy; rsz = csz;
+    }
     gfx_textf(3, 2, C_DIM, "%s", reg);
     double rc = sqrt(A.cam.px * A.cam.px + A.cam.pz * A.cam.pz);
     fmt_dist_ly(buf, sizeof buf, rc);
@@ -416,10 +460,14 @@ static void draw_hud(void) {
     gfx_line(160, 152, 160, 156, C_DIM); gfx_line(160, 164, 160, 168, C_DIM);
 
     float cx = (float)(A.cam.px - cox), cy = (float)(A.cam.py - coy), cz = (float)(A.cam.pz - coz);
-    star_t us;
+    static star_t us;
+    static int us_i = -1, us_far, us_gen = -1;
     if (!A.has_target && under >= 0) {
         float sx, sy, d;
-        sel_star(under_far, under, &us);
+        if (us_i != under || us_far != under_far || us_gen != cache_gen) {
+            sel_star(under_far, under, &us);
+            us_i = under; us_far = under_far; us_gen = cache_gen;
+        }
         if (project((float)(us.x - A.cam.px), (float)(us.y - A.cam.py), (float)(us.z - A.cam.pz), &sx, &sy, &d))
             draw_bracket(sx, sy, C_DIM);
     }
@@ -473,7 +521,7 @@ void space_frame(void) {
     if (A.view != V_SPACE) return;
     cache_update();
     far_update(nfar < 0);
-    gfx_clear(C_BLACK);
+    build_milky_way();
     draw_milky_way();
     draw_stars();
     draw_hud();

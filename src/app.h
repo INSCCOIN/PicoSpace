@@ -21,6 +21,7 @@ typedef struct {
     float dt;                      /* seconds since last frame */
     float fps;
     int help;
+    int perf;                      /* timing overlay */
     camera_t cam;
 
     /* space view: target star */

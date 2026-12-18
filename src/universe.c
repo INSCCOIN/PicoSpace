@@ -48,33 +48,38 @@ static inline double smooth(double a, double b, double x) {
     return t * t * (3 - 2 * t);
 }
 
-/* 1 on the centre line of a spiral arm, falling to ~0 between arms */
-static float arm_strength(double x, double z, int *idx) {
-    double r = sqrt(x * x + z * z);
+/* 1 on the centre line of a spiral arm, falling to ~0 between arms.
+ * Single precision: the RP2350 has a float unit but does doubles in software. */
+static float arm_k, arm_r0;
+static float arm_strength(double xd, double zd, int *idx) {
+    float x = (float)xd, z = (float)zd;
+    float r = sqrtf(x * x + z * z);
     if (r < 500) r = 500;
-    double th = atan2(z, x);
-    double ph = (th - log(r / 1000.0) * pitch_k - arm_rot) * n_arms / (2 * M_PI);
-    double k = floor(ph + 0.5), f = ph - k;
+    float th = atan2f(z, x);
+    float ph = (th - logf(r * 0.001f) * arm_k - arm_r0) * n_arms * 0.15915494f;
+    float k = floorf(ph + 0.5f), f = ph - k;
     if (idx) {
-        int i = (int)fmod(k, n_arms);
+        int i = (int)k % n_arms;
         if (i < 0) i += n_arms;
         *idx = i;
     }
-    return (float)exp(-(f * f) / (2 * 0.11 * 0.11));
+    return expf(-(f * f) * 41.3223f);            /* 1 / (2 * 0.11^2) */
 }
 
-static double arm_factor(double x, double z, double r) {
-    double w = smooth(3000, 9000, r);
-    return (1 - w) + w * (0.3 + 1.4 * arm_strength(x, z, NULL));
+static float arm_factor(double x, double z, float r) {
+    float w = (float)smooth(3000, 9000, r);
+    return (1 - w) + w * (0.3f + 1.4f * arm_strength(x, z, NULL));
 }
 
-double galaxy_density(double x, double y, double z) {
-    double r = sqrt(x * x + z * z);
-    double rs = sqrt(r * r + y * y * 2.5);
-    double disc = 0.004 * exp(-(r - 26000) / 9000.0) * exp(-fabs(y) / 700.0) * arm_factor(x, z, r);
-    if (r > 45000) disc *= exp(-(r - 45000) / 2500.0);
-    double bulge = 1.5 * exp(-rs / 1100.0);
-    double halo = 3e-6 * exp(-rs / 20000.0);
+double galaxy_density(double xd, double yd, double zd) {
+    float x = (float)xd, y = (float)yd, z = (float)zd;
+    float r = sqrtf(x * x + z * z);
+    float rs = sqrtf(r * r + y * y * 2.5f);
+    /* the disc term is the sum exp(-(r-26000)/9000 - |y|/700) folded into one exp */
+    float disc = 0.004f * expf(-(r - 26000) * (1.0f / 9000) - fabsf(y) * (1.0f / 700)) * arm_factor(xd, zd, r);
+    if (r > 45000) disc *= expf(-(r - 45000) * (1.0f / 2500));
+    float bulge = rs < 40000 ? 1.5f * expf(-rs * (1.0f / 1100)) : 0;
+    float halo = 3e-6f * expf(-rs * (1.0f / 20000));
     return disc + bulge + halo;
 }
 
@@ -220,20 +225,24 @@ int sector_count(int32_t sx, int32_t sy, int32_t sz) {
     return n > SECTOR_MAX ? SECTOR_MAX : n;
 }
 
-void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
+/* Physics only (no text): what the star field needs. Leaves the generator
+ * state in *rp so star_gen can carry on with the names. */
+static void star_core(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx, rng_t *rp) {
     memset(s, 0, sizeof *s);
     s->sx = sx; s->sy = sy; s->sz = sz; s->idx = idx;
     s->seed = hash4(galaxy_seed, sx, sy, sz, idx);
     rng_t r = { s->seed };
+    s->c_spec[0] = 0;
     s->x = (sx + rng_f(&r)) * SECTOR_LY;
     s->y = (sy + rng_f(&r)) * SECTOR_LY;
     s->z = (sz + rng_f(&r)) * SECTOR_LY;
 
-    double rr = sqrt(s->x * s->x + s->z * s->z), rs = sqrt(rr * rr + s->y * s->y);
+    float fx = (float)s->x, fy = (float)s->y, fz = (float)s->z;
+    float rr = sqrtf(fx * fx + fz * fz), rs = sqrtf(rr * rr + fy * fy);
     float arm = rr > 3000 ? arm_strength(s->x, s->z, NULL) : 0;
     float m = imf(&r);
     float age;
-    if (rs < 6000 || fabs(s->y) > 3000) age = rng_range(&r, 7.0f, 12.5f);          /* old bulge / halo */
+    if (rs < 6000 || fabsf(fy) > 3000) age = rng_range(&r, 7.0f, 12.5f);          /* old bulge / halo */
     else if (rng_f(&r) < 0.3f * arm) age = 0.002f + 0.25f * rng_f(&r) * rng_f(&r);   /* young arm stars */
     else age = rng_range(&r, 0.05f, 12.0f);
     s->age = age;
@@ -241,7 +250,6 @@ void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
     phys_t p;
     evolve(m, age, &r, &p);
     s->mass = p.mass; s->lum = p.lum; s->radius = p.radius; s->temp = p.temp; s->kind = p.kind;
-    spectral(&p, s->spec);
     if (p.kind == SK_BH) { s->r = 90; s->g = 60; s->b = 140; }
     else temp_color(p.temp, &s->r, &s->g, &s->b);
 
@@ -255,9 +263,25 @@ void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
         s->binary = 1;
         s->c_mass = c.mass; s->c_lum = c.lum; s->c_radius = c.radius; s->c_temp = c.temp; s->c_kind = c.kind;
         s->c_sep = rng_log(&r, 0.05f, 2000.0f);
-        spectral(&c, s->c_spec);
         if (c.kind == SK_BH) { s->cr = 90; s->cg = 60; s->cb = 140; }
         else temp_color(c.temp, &s->cr, &s->cg, &s->cb);
+    }
+    *rp = r;
+}
+
+void star_gen_lite(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
+    rng_t r;
+    star_core(s, sx, sy, sz, idx, &r);
+}
+
+void star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx) {
+    rng_t r;
+    star_core(s, sx, sy, sz, idx, &r);
+    phys_t p = { s->mass, s->lum, s->radius, s->temp, s->kind };
+    spectral(&p, s->spec);
+    if (s->binary) {
+        phys_t c = { s->c_mass, s->c_lum, s->c_radius, s->c_temp, s->c_kind };
+        spectral(&c, s->c_spec);
     }
 
     uint32_t catnum = (uint32_t)(hash4(galaxy_seed, sx, sy, sz, -7) % 90000u) + 10000u;
@@ -273,6 +297,7 @@ void galaxy_init(uint32_t seed) {
     n_arms = 2 + (int)(rng_u32(&r) % 3);
     pitch_k = 1.0 / tan(rng_range(&r, 11.0f, 19.0f) * M_PI / 180.0);
     arm_rot = rng_f(&r) * 2 * M_PI;
+    arm_k = (float)pitch_k; arm_r0 = (float)arm_rot;
     for (int i = 0; i < 4; i++) make_name(mix64(seed + 100 + i), arm_names[i], 11);
     make_name(mix64(seed + 999), gal_name, 12);
 

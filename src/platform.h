@@ -20,5 +20,9 @@
 uint32_t plat_ms(void);
 int      plat_key(void);                 /* next key press, -1 when none */
 int      plat_held(int key);             /* 1 while the key is held down */
-void     plat_present(const uint16_t *fb);  /* full 320x320 RGB565 frame */
+uint32_t plat_us(void);                  /* microseconds, for timing */
+void     plat_present(const uint16_t *fb);  /* start sending a full 320x320 RGB565 frame */
+void     plat_wait(void);                /* block until the last frame has been sent;
+                                            call before writing to the framebuffer */
+void     plat_wait_rows(int y);          /* block until rows 0..y have been sent */
 int      plat_battery(void);             /* percent, -1 unknown */

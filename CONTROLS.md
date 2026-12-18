@@ -1,6 +1,6 @@
 # PicoSpace controls
 
-Press **H** (or F1) in any view to show that view's keys on screen.
+Press **H** (or F1) in any view to show that view's keys on screen. Press **P** in any view to show frame timing.
 
 The PicoCalc's own **<** and **>** keys (screen brightness) are not used by PicoSpace.
 

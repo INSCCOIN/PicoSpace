@@ -44,9 +44,11 @@ void app_frame(void) {
     A.dt = dt;
     A.fps = A.fps * 0.9f + 0.1f / dt;
 
+    uint32_t t0 = plat_us();
     int k;
     while ((k = plat_key()) >= 0) {
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }
+        if (k == 'p') { A.perf = !A.perf; continue; }
         if (A.help && k == K_ESC) { A.help = 0; continue; }
         switch (A.view) {
         case V_SPACE: space_key(k); break;
@@ -55,11 +57,22 @@ void app_frame(void) {
         case V_MAP: map_key(k); break;
         }
     }
+    /* free flight and the map prepare their frame while the last one is still
+     * being sent, and wait themselves; the other views draw straight away */
+    if (A.view != V_SPACE && A.view != V_MAP) plat_wait();
     switch (A.view) {
     case V_SPACE: space_frame(); break;
     case V_SYSTEM: system_frame(); break;
     case V_BODY: body_frame(); break;
     case V_MAP: map_frame(); break;
+    }
+    if (A.perf) {
+        static float cpu_ms;
+        cpu_ms = cpu_ms * 0.9f + 0.1f * (plat_us() - t0) / 1000.0f;
+        plat_wait();
+        gfx_fill(SCR_W - 112, 16, 112, 26, C_BLACK);
+        gfx_textf(SCR_W - 109, 17, C_WARN, "frame %5.1f ms", 1000.0f / (A.fps > 0.1f ? A.fps : 0.1f));
+        gfx_textf(SCR_W - 109, 29, C_WARN, "work  %5.1f ms", cpu_ms);
     }
     plat_present(fb);
 }
