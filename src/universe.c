@@ -20,7 +20,6 @@ gpoint_t bg_pts[NBG];
 static int   n_arms;
 static double pitch_k, arm_rot;
 static char  arm_names[4][16];
-static char  home_name[18];
 static char  region_buf[40];
 
 /* ---------------- names ---------------- */
@@ -44,7 +43,6 @@ void make_name(uint64_t seed, char *out, int len) {
     if (out[0] >= 'a' && out[0] <= 'z') out[0] -= 32;
 }
 
-const char *galaxy_name(void) { return home_name; }
 
 /* ---------------- galaxy shape ---------------- */
 static inline double smooth(double a, double b, double x) {
@@ -363,12 +361,29 @@ static uint32_t cell_perm(uint32_t i, uint64_t key) {   /* a shuffle of 0..4095 
     return (l << 6) | r;
 }
 
-uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)universe_seed << 12) + (uint64_t)i) : universe_seed; }
+int16_t sc_x, sc_y, sc_z;
+uint32_t sc_seed;
 
-void universe_init(uint32_t useed, int count) {
-    universe_seed = useed;
-    ngal = count < 1 ? 1 : count > NGAL_MAX ? NGAL_MAX : count;
-    uint64_t key = mix64(useed * 104729ull + 77);
+uint32_t sc_seed_of(int x, int y, int z) {
+    if (!x && !y && !z) return universe_seed;               /* home: as before superclusters */
+    return (uint32_t)hash4(universe_seed, x, y, z, -9);
+}
+
+void sc_center(int x, int y, int z, double o[3]) {
+    o[0] = x * SC_CELL; o[1] = y * SC_CELL; o[2] = z * SC_CELL;
+    if (!x && !y && !z) return;
+    rng_t r = { hash4(universe_seed, x, y, z, -10) };
+    o[0] += rng_range(&r, -1, 1) * SC_JITTER;
+    o[1] += rng_range(&r, -1, 1) * SC_JITTER;
+    o[2] += rng_range(&r, -1, 1) * SC_JITTER;
+}
+
+uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)sc_seed << 12) + (uint64_t)i) : sc_seed; }
+
+void sc_enter(int x, int y, int z) {
+    sc_x = (int16_t)x; sc_y = (int16_t)y; sc_z = (int16_t)z;
+    sc_seed = sc_seed_of(x, y, z);
+    uint64_t key = mix64(sc_seed * 104729ull + 77);
     const uint32_t home = (8u << 8) | (8u << 4) | 8u;            /* cell (0,0,0) */
     gals[0].x = gals[0].y = gals[0].z = 0;
     for (int i = 1; i < ngal; i++) {
@@ -380,16 +395,15 @@ void universe_init(uint32_t useed, int count) {
         gals[i].y = (int16_t)((cy + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
         gals[i].z = (int16_t)((cz + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
     }
+}
+
+void universe_init(uint32_t useed, int count) {
+    universe_seed = useed;
+    ngal = count < 1 ? 1 : count > NGAL_MAX ? NGAL_MAX : count;
+    sc_enter(0, 0, 0);
     galaxy_enter(0);
 }
 
-const char *gal_name(int i) {
-    static char buf[4][14];
-    static int k;
-    char *b = buf[k = (k + 1) & 3];
-    make_name(mix64(gal_seed(i) + 999), b, 12);     /* as galaxy_init names it */
-    return b;
-}
 
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) {
     float warm = (float)(mix64(gal_seed(i) * 3ull + 11) & 1023) / 1023.0f;
@@ -411,7 +425,6 @@ void galaxy_init(uint32_t seed) {
     arm_rot = rng_f(&r) * 2 * M_PI;
     arm_k = (float)pitch_k; arm_r0 = (float)arm_rot;
     for (int i = 0; i < 4; i++) make_name(mix64(seed + 100 + i), arm_names[i], 11);
-    make_name(mix64(seed + 999), home_name, 12);
 
     int i = 0;
     while (i < NBG) {

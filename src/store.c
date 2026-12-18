@@ -166,6 +166,12 @@ static const char *lookup_name(int32_t sx, int32_t sy, int32_t sz, int idx, int 
 }
 
 static int parse_entry(const char *l, entry_t *e, int with_body) {
+    int cx = 0, cy = 0, cz = 0;
+    if (l[0] == 'S' && l[1] == ' ') {                  /* "S x y z": the supercluster */
+        if (sscanf(l + 2, "%d %d %d", &cx, &cy, &cz) != 3) return 0;
+        l = after_fields(l, 4);
+    }
+    e->scx = (int16_t)cx; e->scy = (int16_t)cy; e->scz = (int16_t)cz;
     unsigned g; int sx, sy, sz, idx, body = 0;
     int n = with_body ? sscanf(l, "%u %d %d %d %d %d", &g, &sx, &sy, &sz, &idx, &body)
                       : sscanf(l, "%u %d %d %d %d", &g, &sx, &sy, &sz, &idx);
@@ -177,6 +183,7 @@ static int parse_entry(const char *l, entry_t *e, int with_body) {
     return 1;
 }
 
+static int parse_entry(const char *l, entry_t *e, int with_body);
 static void name_line(char *l) {
     entry_t e;
     if (!parse_entry(l, &e, 1)) return;
@@ -189,6 +196,57 @@ static void name_line(char *l) {
     }
     if (nnames < MAX_NAMES) names[nnames++] = e;
 }
+
+/* galaxies: body -1, gseed = galaxy seed, sx = supercluster seed, sy = index.
+ * superclusters: body -2, gseed = its seed, sx,sy,sz = its cell. */
+const char *gal_name_seed(uint32_t g) {
+    for (int i = nnames - 1; i >= 0; i--)
+        if (names[i].body == -1 && names[i].gseed == g) return names[i].name[0] ? names[i].name : "Unnamed";
+    return "Unnamed";
+}
+const char *gal_name(int i) { return gal_name_seed(gal_seed(i)); }
+
+const char *sc_name(int x, int y, int z) {
+    uint32_t sd = sc_seed_of(x, y, z);
+    for (int i = nnames - 1; i >= 0; i--)
+        if (names[i].body == -2 && names[i].gseed == sd && names[i].name[0]) return names[i].name;
+    return "Unnamed";
+}
+
+int named_galaxies(int *out, int max) {
+    int n = 0;
+    for (int i = 0; i < nnames && n < max; i++)
+        if (names[i].body == -1 && names[i].name[0] && (uint32_t)names[i].sx == sc_seed && names[i].sy < ngal)
+            out[n++] = names[i].sy;
+    return n;
+}
+
+int named_scs(int16_t *xyz, int max) {
+    int n = 0;
+    for (int i = 0; i < nnames && n < max; i++)
+        if (names[i].body == -2 && names[i].name[0]) {
+            xyz[n * 3] = (int16_t)names[i].sx; xyz[n * 3 + 1] = (int16_t)names[i].sy; xyz[n * 3 + 2] = (int16_t)names[i].sz;
+            n++;
+        }
+    return n;
+}
+
+static void names_save(void);
+static void name_put(uint32_t g, int32_t sx, int32_t sy, int32_t sz, int idx, int body, const char *name) {
+    char l[96];
+    snprintf(l, sizeof l, "%u %d %d %d %d %d %s", (unsigned)g, (int)sx, (int)sy, (int)sz, idx, body, name);
+    int before = nnames;
+    name_line(l);
+    if (nnames == before && nnames >= MAX_NAMES) {
+        int found = 0;
+        for (int i = 0; i < nnames; i++) if (names[i].gseed == g && names[i].body == body) found = 1;
+        if (!found) { toast("Name list full (%d)", MAX_NAMES); return; }
+    }
+    names_save();
+}
+
+void name_galaxy(int i, const char *name) { name_put(gal_seed(i), (int32_t)sc_seed, i, 0, 0, -1, name); }
+void name_sc(int x, int y, int z, const char *name) { name_put(sc_seed_of(x, y, z), x, y, z, 0, -2, name); }
 
 static void names_save(void) {
     void *f = plat_fopen("names.txt", 1);
@@ -246,7 +304,7 @@ static void log_line(char *l) {
 
 void log_visit(const star_t *s, const system_t *sys) {
     if (!visited_add(vhash(galaxy_seed, s->sx, s->sy, s->sz, s->idx))) return;
-    entry_t e = { galaxy_seed, s->sx, s->sy, s->sz, (int16_t)s->idx, 0, "" };
+    entry_t e = { galaxy_seed, s->sx, s->sy, s->sz, (int16_t)s->idx, 0, sc_x, sc_y, sc_z, "" };
     snprintf(e.name, sizeof e.name, "%s", s->name);
     log_push(&e);
     int life = 0, hab = 0;
@@ -255,7 +313,9 @@ void log_visit(const star_t *s, const system_t *sys) {
         if (planet_esi(&sys->p[i]) > 0.8f) hab++;
     }
     char b[160];
-    snprintf(b, sizeof b, "%u %d %d %d %d %s | %s %s, %d planets%s%s | %s\n", (unsigned)galaxy_seed, (int)s->sx,
+    char pre[24] = "";
+    if (sc_x || sc_y || sc_z) snprintf(pre, sizeof pre, "S %d %d %d ", sc_x, sc_y, sc_z);
+    snprintf(b, sizeof b, "%s%u %d %d %d %d %s | %s %s, %d planets%s%s | %s\n", pre, (unsigned)galaxy_seed, (int)s->sx,
              (int)s->sy, (int)s->sz, s->idx, s->name, s->spec, star_kind_name(s->kind), sys->n,
              life == LIFE_COMPLEX ? ", complex life" : life ? ", microbial life" : "",
              hab ? ", Earth-like world" : "", gal_name(cur_gal));
@@ -305,6 +365,7 @@ static int find_gal(uint32_t gseed) {
 
 void log_go(int i) {
     entry_t *e = &logs[i];
+    if (e->scx != sc_x || e->scy != sc_y || e->scz != sc_z) { sc_enter(e->scx, e->scy, e->scz); cur_gal = -1; }
     int g = find_gal(e->gseed);
     if (g < 0) { toast("That galaxy is in another universe seed"); return; }
     if (g != cur_gal) galaxy_enter(g);
@@ -318,9 +379,14 @@ void log_go(int i) {
 /* ---------------- bookmarks ---------------- */
 static void bm_line(char *l) {
     bookmark_t b;
-    unsigned u; int g;
+    unsigned u; int g, cx = 0, cy = 0, cz = 0;
+    if (l[0] == 'S' && l[1] == ' ') {                   /* "S x y z": the supercluster */
+        if (sscanf(l + 2, "%d %d %d", &cx, &cy, &cz) != 3) return;
+        l = (char *)after_fields(l, 4);
+    }
     if (nbm >= MAX_BM || sscanf(l, "%u %d %lf %lf %lf", &u, &g, &b.x, &b.y, &b.z) != 5) return;
     b.useed = u; b.gal = g;
+    b.scx = (int16_t)cx; b.scy = (int16_t)cy; b.scz = (int16_t)cz;
     snprintf(b.name, sizeof b.name, "%s", after_fields(l, 5));
     bms[nbm++] = b;
 }
@@ -330,8 +396,8 @@ static int bms_save(void) {
     if (!f) return 0;
     char b[128];
     for (int i = 0; i < nbm; i++) {
-        snprintf(b, sizeof b, "%u %d %.4f %.4f %.4f %s\n", (unsigned)bms[i].useed, bms[i].gal, bms[i].x, bms[i].y,
-                 bms[i].z, bms[i].name);
+        snprintf(b, sizeof b, "S %d %d %d %u %d %.4f %.4f %.4f %s\n", bms[i].scx, bms[i].scy, bms[i].scz,
+                 (unsigned)bms[i].useed, bms[i].gal, bms[i].x, bms[i].y, bms[i].z, bms[i].name);
         write_str(f, b);
     }
     return plat_fclose(f);
@@ -341,6 +407,7 @@ void bookmark_add(const char *name) {
     if (nbm >= MAX_BM) { toast("Bookmarks full (%d)", MAX_BM); return; }
     bookmark_t *b = &bms[nbm++];
     b->useed = universe_seed; b->gal = cur_gal;
+    b->scx = sc_x; b->scy = sc_y; b->scz = sc_z;
     b->x = A.cam.px; b->y = A.cam.py; b->z = A.cam.pz;
     snprintf(b->name, sizeof b->name, "%s", name);
     toast(bms_save() ? "Bookmarked: %s" : "No SD card: bookmark not saved", b->name);
@@ -357,7 +424,8 @@ void bookmark_go(int i) {
     bookmark_t *b = &bms[i];
     if (b->useed != universe_seed) universe_init(b->useed, S.ngal);
     if (b->gal >= ngal) { toast("That galaxy is beyond the galaxy count setting"); return; }
-    if (b->gal != cur_gal && b->gal >= 0 && b->gal < ngal) galaxy_enter(b->gal);
+    if (b->scx != sc_x || b->scy != sc_y || b->scz != sc_z) { sc_enter(b->scx, b->scy, b->scz); cur_gal = -1; }
+    if (b->gal != cur_gal && b->gal >= 0) galaxy_enter(b->gal);
     A.cam.px = b->x; A.cam.py = b->y; A.cam.pz = b->z;
     A.cam.speed = 0;
     A.has_target = 0; A.autopilot = 0;
@@ -418,6 +486,13 @@ void screenshot(void) {
 }
 
 /* jump to another galaxy, at the usual starting point in its disc */
+void sc_jump(int x, int y, int z) {
+    sc_enter(x, y, z);
+    cur_gal = -1;
+    universe_jump(0);
+    toast("%s supercluster", sc_name(x, y, z));
+}
+
 void universe_jump(int g) {
     galaxy_enter(g);
     A.cam.px = 26000.0; A.cam.py = 20.0; A.cam.pz = 300.0;
@@ -426,5 +501,5 @@ void universe_jump(int g) {
     A.cam.rt[0] = 0;  A.cam.rt[1] = 0; A.cam.rt[2] = 1;
     A.cam.speed = 0;
     A.has_target = 0; A.autopilot = 0;
-    toast("%s galaxy", gal_name(g));
+    if (cur_gal == g) toast("%s galaxy", gal_name(g));
 }

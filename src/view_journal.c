@@ -72,14 +72,15 @@ void journal_frame(void) {
         if (i == sel) gfx_fill(0, y - 1, SCR_W, 13, rgb565(25, 45, 70));
         if (tab) {
             entry_t *e = &logs[nlog - 1 - i];
-            const char *gname = "?";
-            for (int g = 0; g < ngal; g++) if (gal_seed(g) == e->gseed) gname = gal_name(g);
+            const char *gname = gal_name_seed(e->gseed);
             gfx_textf(6, y, i == sel ? C_TEXT : C_DIM, "%3d %s", nlog_total - i, e->name);
             gfx_text(SCR_W - 6 - FONT_W * (int)strlen(gname), y, gname, C_DIM);
         } else {
             bookmark_t *m = &bms[i];
             gfx_textf(6, y, i == sel ? C_TEXT : C_DIM, "%s", m->name);
-            const char *gname = m->useed == universe_seed && m->gal >= 0 && m->gal < ngal ? gal_name(m->gal) : "other seed";
+            const char *gname = m->useed != universe_seed ? "other seed"
+                              : m->scx != sc_x || m->scy != sc_y || m->scz != sc_z ? sc_name(m->scx, m->scy, m->scz)
+                              : m->gal >= 0 && m->gal < ngal ? gal_name(m->gal) : "?";
             snprintf(b, sizeof b, "%s", gname);
             gfx_text(SCR_W - 6 - FONT_W * (int)strlen(b), y, b, C_DIM);
         }

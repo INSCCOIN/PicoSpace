@@ -27,7 +27,7 @@ The PicoCalc's own **<** and **>** keys (screen brightness) are not used by Pico
 | ENTER | Fly to what is under the reticle (a star, cluster, nebula or another galaxy) or to the target (autopilot); enter a star's system when close |
 | ESC | Clear the target and cancel the autopilot |
 | B | Bookmark this place (you can edit the name) |
-| N | Name the targeted star |
+| N | Name the targeted star or galaxy; with nothing targeted, the galaxy you are in |
 | J | Journal: bookmarks and discoveries |
 | G | Galaxy map |
 | H | Help |
@@ -66,14 +66,14 @@ The bottom line shows your speed and the time to reach the target (ETA).
 | Key | Action |
 |---|---|
 | Arrows | Move the cursor |
-| Z / X (or = / -) | Zoom in / out; hold to keep zooming. Zooms out to about 24 million ly, showing the neighbouring galaxies |
+| Z / X (or = / -) | Zoom in / out; hold to keep zooming. Zooms out to about 600 million ly: past about 40 Mly the superclusters show |
 | + / _ (Shift) | Zoom ×5 / ÷5 |
 | Q / E | Rotate the map (yaw) |
 | W / S | Tilt the map, down to nearly edge-on |
 | R | Reset rotation and tilt |
 | C | Centre on your position |
-| ENTER | Jump to the cursor (on another galaxy: you arrive inside it) |
-| N / P | Jump to the next / previous galaxy of this universe |
+| ENTER | Jump to the cursor (on another galaxy: you arrive inside it; on another supercluster: you go to its central galaxy) |
+| N | Name the galaxy or supercluster under the cursor (else the galaxy you are in) |
 | ESC / G | Back to free flight |
 
 ## Journal

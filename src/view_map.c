@@ -8,7 +8,8 @@
 #include "platform.h"
 
 #define MAP_HZ 160
-#define ZMIN (300.0f / 24000000.0f)      /* out to the neighbouring galaxies */
+#define ZMIN (300.0f / 6.0e8f)            /* out across many superclusters */
+#define ZSC  (300.0f / 40.0e6f)           /* below this, superclusters show */
 #define ZGAL (300.0f / 130000.0f)           /* below this the home galaxy stops brightening */
 #define ZMAX (320.0f / 1500.0f)
 
@@ -26,6 +27,32 @@ static int hover = -1;                     /* the galaxy under the cursor */
 static inline void mproj(float dx, float dy, float dz, float *u, float *v) {
     float x = dx * mc - dz * ms, z = dx * ms + dz * mc;
     *u = x; *v = z * tc - dy * ts;
+}
+static int hsc;                            /* a supercluster under the cursor */
+static int hsx, hsy, hsz, hsu, hsv;        /* its cell and screen spot */
+static double hsd;                         /* its distance from you */
+static float scu(int x, int y, int z, float *u, float *v) {   /* a supercluster on screen; returns its radius */
+    double c0[3], c[3];
+    sc_center(sc_x, sc_y, sc_z, c0);
+    sc_center(x, y, z, c);
+    mproj((float)(c[0] - c0[0] - gal_x(cur_gal) - A.mx), (float)(c[1] - c0[1] - gal_y(cur_gal)),
+          (float)(c[2] - c0[2] - gal_z(cur_gal) - A.mz), u, v);
+    *u = 160 + *u * A.mzoom; *v = 160 + *v * A.mzoom;
+    return 9.0e6f * A.mzoom;
+}
+static void sc_color(int x, int y, int z, float *r, float *g, float *b) {
+    uint32_t h = sc_seed_of(x, y, z);
+    float t = (h & 255) / 255.0f, k = 0.5f + ((h >> 8) & 255) / 255.0f;   /* hue and richness */
+    *r = (120 + 80 * t) * k; *g = (110 + 30 * t) * k; *b = (200 - 90 * t) * k;
+}
+static void scname_done(const char *s) {
+    name_sc(hsx, hsy, hsz, s);
+    toast(s[0] ? "Named the %s supercluster" : "Supercluster name cleared", s);
+}
+static int name_gi;
+static void gname_done(const char *s) {
+    name_galaxy(name_gi, s);
+    toast(s[0] ? "Named the %s galaxy" : "Galaxy name cleared", s);
 }
 
 /* the galaxy whose disc covers a map point, -1 for none */
@@ -45,11 +72,18 @@ void map_key(int k) {
     case '_': A.mzoom /= 5; break;
     case 'r': A.myaw = 0; A.mtilt = 0; break;
     case 'c': A.mx = A.cam.px; A.mz = A.cam.pz; break;
-    case 'n': case 'p':                  /* the other galaxies of this universe */
-        universe_jump((cur_gal + (k == 'n' ? 1 : ngal - 1)) % ngal);
-        A.mx = A.cam.px; A.mz = A.cam.pz;
+    case 'n':                            /* name what is under the cursor */
+        if (hsc) ui_input("Name this supercluster", "", scname_done);
+        else { name_gi = hover >= 0 ? hover : cur_gal; ui_input("Name this galaxy", "", gname_done); }
         break;
     case K_ENTER: {
+        if (hsc) {
+            if (hsx == sc_x && hsy == sc_y && hsz == sc_z) { A.mx = A.cam.px; A.mz = A.cam.pz; A.mzoom = ZSC * 2; break; }
+            sc_jump(hsx, hsy, hsz);
+            A.mx = A.cam.px; A.mz = A.cam.pz; A.mzoom = ZSC * 2;
+            break;
+        }
+        if (A.mzoom < ZSC && A.mx * A.mx + A.mz * A.mz > 15e6 * 15e6) { toast("Point at a supercluster to go there"); break; }
         if (hover >= 0 && hover != cur_gal && A.mzoom < ZGAL * 0.5f) {
             /* into the galaxy under the cursor, at the usual spot in its disc, facing its core */
             A.cam.px = gal_x(hover) - gal_x(cur_gal) + 26000.0;
@@ -88,7 +122,8 @@ static const char *const HELP[] = {
     "R         reset rotation and tilt",
     "C         centre on your position",
     "ENTER     jump to the cursor",
-    "N / P     jump to next / previous galaxy",
+    "N         name the galaxy / supercluster",
+    "ENTER     on a supercluster: go there",
     "ESC / G   back to free flight",
     NULL
 };
@@ -143,7 +178,7 @@ void map_frame(void) {
         gx[i] = (int16_t)(fx < -9999 ? -9999 : fx > 9999 ? 9999 : fx);
         gy[i] = (int16_t)(fy < -9999 ? -9999 : fy > 9999 ? 9999 : fy);
         float ex = fx - 160, ey = fy - 160, e = ex * ex + ey * ey, pick = gpr > 9 ? gpr : 9;
-        if (e < pick * pick && e < hd) { hd = e; hover = i; }
+        if (e < pick * pick && e < hd && A.mzoom >= ZSC * 0.5f) { hd = e; hover = i; }
         if (i == cur_gal || gpr * hk < 1.2f) continue;
         float hx = fx * hk, hy = fy * hk, rad = gpr * hk;
         if (hx < -rad - 2 || hy < -rad - 2 || hx > MAP_HZ + rad + 2 || hy > MAP_HZ + rad + 2) continue;
@@ -151,6 +186,44 @@ void map_frame(void) {
         gal_color(i, &cr, &cg, &cb);
         haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
         haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
+    }
+    hsc = 0;
+    if (A.mzoom < ZSC) {                 /* the superclusters around the cursor */
+        double c0[3];
+        sc_center(sc_x, sc_y, sc_z, c0);
+        double ux = c0[0] + gal_x(cur_gal) + A.mx, uz = c0[2] + gal_z(cur_gal) + A.mz, uy = c0[1] + gal_y(cur_gal);
+        int cx = (int)floor(ux / SC_CELL + 0.5), cy = (int)floor(uy / SC_CELL + 0.5), cz = (int)floor(uz / SC_CELL + 0.5);
+        int rr = (int)(170.0f / A.mzoom / SC_CELL) + 1, ry;
+        if (rr > 7) rr = 7;
+        ry = rr > 3 ? 3 : rr;
+        float best = 1e9f;
+        for (int x = cx - rr; x <= cx + rr; x++)
+            for (int y = cy - ry; y <= cy + ry; y++)
+                for (int z = cz - rr; z <= cz + rr; z++) {
+                    float u, v, rad = scu(x, y, z, &u, &v), r, g, b;
+                    if (u < -rad - 8 || v < -rad - 8 || u > SCR_W + rad + 8 || v > SCR_H + rad + 8) continue;
+                    float fd = ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz)) / ((rr + 0.5f) * (rr + 0.5f));
+                    if (fd >= 1) continue;                          /* a soft round edge, not a box */
+                    sc_color(x, y, z, &r, &g, &b);
+                    fd = 1 - fd * fd;
+                    r *= fd; g *= fd; b *= fd;
+                    float hr = rad * hk;
+                    if (hr < 1.0f) hr = 1.0f;
+                    haze_splat(&hz, u * hk, v * hk, hr > 80 ? 80 : hr, r * 0.55f, g * 0.55f, b * 0.55f);
+                    haze_splat(&hz, u * hk, v * hk, hr * 0.35f, r * 0.9f, g * 0.9f, b * 0.9f);
+                    float ex = u - 160, ey = v - 160, e = ex * ex + ey * ey, pick = rad > 10 ? rad * 0.7f : 10;
+                    if (e < pick * pick && e < best && (A.mzoom < ZSC * 0.5f || x != sc_x || y != sc_y || z != sc_z)) {
+                        best = e; hsc = 1; hsx = x; hsy = y; hsz = z; hsu = (int)u; hsv = (int)v;
+                    }
+                }
+        if (hsc) {
+            double c[3];
+            sc_center(hsx, hsy, hsz, c);
+            double dx = c[0] - c0[0] - gal_x(cur_gal) - A.cam.px, dy = c[1] - c0[1] - gal_y(cur_gal) - A.cam.py,
+                   dz = c[2] - c0[2] - gal_z(cur_gal) - A.cam.pz;
+            hsd = sqrt(dx * dx + dy * dy + dz * dz);
+            hover = -1;
+        }
     }
     if (A.mzoom < ZGAL) {                /* our own galaxy, when its points thin out */
         float u, v;
@@ -186,7 +259,7 @@ void map_frame(void) {
             rl_d[k - 1] = rr;
         }
         /* small galaxies: a soft dot with a bright core; when tilted, a line down to the plane */
-        for (int i = 0; i < ngal; i++) {
+        for (int i = 0; i < ngal && A.mzoom >= ZSC * 0.25f; i++) {
             if (gx[i] < -4 || gx[i] > SCR_W + 4 || gy[i] < -4 || gy[i] > SCR_H + 4) continue;
             if (gpr * hk >= 1.2f && i != cur_gal) continue;
             uint8_t r, g, b;
@@ -244,11 +317,12 @@ void map_frame(void) {
             lx[nl] = (int16_t)x; ly[nl] = (int16_t)y; lw[nl++] = (int16_t)w;
             gfx_text(x, y, buf, rgb565(55, 70, 100));
         }
+        if (A.mzoom < ZSC * 0.5f) n = 0;      /* galaxies are one speck from here */
         int maxl = S.gnames ? nl + (ngal > 100 ? 14 : 20) : 0;
         if (maxl > NLAB) maxl = NLAB;   /* names can be turned off (F10) */
         for (int k = 0; k < n && nl < maxl; k++) {
             int i = ord[k];
-            if (i == hover) continue;
+            if (i == hover || !strcmp(gal_name(i), "Unnamed")) continue;
             int w = FONT_W * (int)strlen(gal_name(i));
             int x = (int)gx[i] + 5, y = (int)gy[i] - FONT_H / 2;
             if (x + w > SCR_W - 2) x = (int)gx[i] - 5 - w;
@@ -285,6 +359,27 @@ void map_frame(void) {
         gfx_text(x + s + 5, y - s, gal_name(hover), c);
     }
 
+    if (A.mzoom < ZSC && S.gnames) {          /* the superclusters you have named */
+        int16_t xyz[16 * 3];
+        int m = named_scs(xyz, 16);
+        for (int k = 0; k < m; k++) {
+            if (hsc && xyz[k * 3] == hsx && xyz[k * 3 + 1] == hsy && xyz[k * 3 + 2] == hsz) continue;
+            float u, v;
+            scu(xyz[k * 3], xyz[k * 3 + 1], xyz[k * 3 + 2], &u, &v);
+            if (u < 0 || u > SCR_W - 20 || v < 18 || v > SCR_H - 54) continue;
+            gfx_text((int)u + 5, (int)v - FONT_H / 2, sc_name(xyz[k * 3], xyz[k * 3 + 1], xyz[k * 3 + 2]), rgb565(150, 130, 190));
+        }
+    }
+    if (hsc) {
+        int x = hsu, y = hsv, s = 12 + (int)(9.0e6f * A.mzoom * 0.6f), l = 4;
+        if (s > 60) s = 60;
+        uint16_t c = C_ACCENT;
+        gfx_line(x - s, y - s, x - s + l, y - s, c); gfx_line(x - s, y - s, x - s, y - s + l, c);
+        gfx_line(x + s, y - s, x + s - l, y - s, c); gfx_line(x + s, y - s, x + s, y - s + l, c);
+        gfx_line(x - s, y + s, x - s + l, y + s, c); gfx_line(x - s, y + s, x - s, y + s - l, c);
+        gfx_line(x + s, y + s, x + s - l, y + s, c); gfx_line(x + s, y + s, x + s, y + s - l, c);
+    }
+
     /* scale bar */
     int bar = (int)(nice * A.mzoom);
     gfx_line(SCR_W - 8 - bar, 34, SCR_W - 8, 34, C_DIM);
@@ -294,7 +389,8 @@ void map_frame(void) {
     gfx_text(SCR_W - 8 - FONT_W * (int)strlen(buf), 20, buf, C_DIM);
 
     gfx_shade(0, 0, SCR_W, 15);
-    gfx_textf(3, 2, C_ACCENT, "%s galaxy", galaxy_name());
+    if (A.mzoom < ZSC) gfx_textf(3, 2, C_ACCENT, "%s supercluster", sc_name(sc_x, sc_y, sc_z));
+    else gfx_textf(3, 2, C_ACCENT, "%s galaxy", gal_name(cur_gal));
     gfx_textf(SCR_W - 3 - FONT_W * (ngal >= 1000 ? 16 : 14), 2, C_DIM, "galaxy %3d/%d", cur_gal + 1, ngal);
 
     /* what is under the cursor */
@@ -303,7 +399,15 @@ void map_frame(void) {
     gfx_line(0, SCR_H - 41, SCR_W - 1, SCR_H - 41, rgb565(30, 45, 70));
     int other = hover >= 0 && hover != cur_gal && far_view;
     double dx, dy, dz;
-    if (other) {
+    if (hsc) {
+        int here = hsx == sc_x && hsy == sc_y && hsz == sc_z;
+        gfx_textf(3, SCR_H - 38, C_ACCENT, "%s supercluster", sc_name(hsx, hsy, hsz));
+        gfx_textf(SCR_W - 3 - FONT_W * 14, SCR_H - 38, C_DIM, "%5d %5d %5d", hsx, hsy, hsz);
+        fmt_dist_ly(buf, sizeof buf, hsd);
+        gfx_textf(3, SCR_H - 26, C_TEXT, here ? "You are here (%s from its core)" : "%s from you", buf);
+        gfx_text(3, SCR_H - 13, "Supercluster", C_DIM);
+        gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, here ? "ENTER zoom in   N name" : "ENTER go   N name", C_ACCENT);
+    } else if (other) {
         dx = gal_x(hover) - gal_x(cur_gal) - A.cam.px; dy = gal_y(hover) - gal_y(cur_gal) - A.cam.py;
         dz = gal_z(hover) - gal_z(cur_gal) - A.cam.pz;
         gfx_textf(3, SCR_H - 38, C_ACCENT, "%s galaxy", gal_name(hover));

@@ -18,7 +18,7 @@
 #define C_LY_S     31557600.0            /* 1 ly/s in units of c */
 #define NEAR_US    4000                  /* time per frame for new nearby sectors */
 #define FAR_US     2500                  /* ...and for the bright distant stars */
-#define MAX_SPEED  1.0e6                 /* ly/s, enough to cross to other galaxies */
+#define MAX_SPEED  2.0e7                 /* ly/s, enough to cross to other superclusters */
 #define GAL_ENTER  80000.0               /* ly from another galaxy's centre: you are in it */
 
 typedef struct {
@@ -329,7 +329,41 @@ static void target_name(char *b, int n) {
 
 /* Crossing into another galaxy: its seed takes over, and the camera's
  * position is re-expressed in its coordinates. */
+static void sc_check(void) {
+    double p[3] = { gal_x(cur_gal) + A.cam.px, gal_y(cur_gal) + A.cam.py, gal_z(cur_gal) + A.cam.pz };
+    if (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < 15e6 * 15e6) return;
+    double c0[3], c[3], best = 1e300;
+    sc_center(sc_x, sc_y, sc_z, c0);
+    double u[3] = { c0[0] + p[0], c0[1] + p[1], c0[2] + p[2] };       /* universe frame */
+    int bx = sc_x, by = sc_y, bz = sc_z;
+    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+        int x = (int)floor(u[0] / SC_CELL + 0.5) + dx, y = (int)floor(u[1] / SC_CELL + 0.5) + dy,
+            z = (int)floor(u[2] / SC_CELL + 0.5) + dz;
+        sc_center(x, y, z, c);
+        double d = (u[0] - c[0]) * (u[0] - c[0]) + (u[1] - c[1]) * (u[1] - c[1]) + (u[2] - c[2]) * (u[2] - c[2]);
+        if (d < best) { best = d; bx = x; by = y; bz = z; }
+    }
+    if (bx == sc_x && by == sc_y && bz == sc_z) return;
+    sc_enter(bx, by, bz);
+    sc_center(bx, by, bz, c);
+    double q[3] = { u[0] - c[0], u[1] - c[1], u[2] - c[2] };
+    int g = 0; double gd = 1e300;
+    for (int i = 0; i < ngal; i++) {
+        double ex = q[0] - gal_x(i), ey = q[1] - gal_y(i), ez = q[2] - gal_z(i), e = ex * ex + ey * ey + ez * ez;
+        if (e < gd) { gd = e; g = i; }
+    }
+    cur_gal = -1;
+    galaxy_enter(g);
+    A.cam.px = q[0] - gal_x(g); A.cam.py = q[1] - gal_y(g); A.cam.pz = q[2] - gal_z(g);
+    reset_lists();
+    A.has_target = 0; A.autopilot = 0;
+    const char *n = sc_name(bx, by, bz);
+    if (strcmp(n, "Unnamed")) toast("Entering the %s supercluster", n);
+    else toast("Entering an unnamed supercluster");
+}
+
 static void galaxy_check(void) {
+    sc_check();
     for (int i = 0; i < ngal; i++) {
         if (i == cur_gal) continue;
         double r[3];
@@ -341,7 +375,8 @@ static void galaxy_check(void) {
         reset_lists();
         if (was_target || A.has_target) { A.has_target = 0; A.autopilot = 0; }
         if (was_target) A.cam.speed = 0;
-        toast("Entering the %s galaxy", gal_name(i));
+        if (strcmp(gal_name(i), "Unnamed")) toast("Entering the %s galaxy", gal_name(i));
+        else toast("Entering an unnamed galaxy");
         return;
     }
 }
@@ -352,6 +387,12 @@ static void rename_done(const char *s) {
     star_gen(&A.target, A.target.sx, A.target.sy, A.target.sz, A.target.idx);
     cache_gen++;
     toast(s[0] ? "Named %s" : "Name reset: %s", A.target.name);
+}
+
+static int name_gi;
+static void gname_done(const char *s) {
+    name_galaxy(name_gi, s);
+    toast(s[0] ? "Named the %s galaxy" : "Galaxy name cleared", s);
 }
 
 static void bookmark_done(const char *s) { bookmark_add(s[0] ? s : "Bookmark"); }
@@ -409,7 +450,9 @@ void space_key(int k) {
     }
     case 'n':
         if (A.has_target && A.tkind == T_STAR) ui_input("Name this star", A.target.name, rename_done);
-        else toast("Target a star to name it");
+        else if (A.has_target && A.tkind == T_GALAXY) { name_gi = A.tgal; ui_input("Name this galaxy", "", gname_done); }
+        else if (!A.has_target) { name_gi = cur_gal; ui_input("Name the galaxy you are in", "", gname_done); }
+        else toast("Target a star or galaxy to name it");
         break;
     case 'j': app_set_view(V_JOURNAL); break;
     case 'g': app_set_view(V_MAP); break;
@@ -570,6 +613,26 @@ static void build_nebulae(void) {
             haze_blob(sx, sy, rad, br, tint ? (d->r + 255) / 2 : d->r, tint ? (d->g + 200) / 2 : d->g,
                       tint ? (d->b + 220) / 2 : d->b);
         }
+    }
+    {   /* other superclusters: faint glowing clouds */
+        double c0[3], c[3];
+        sc_center(sc_x, sc_y, sc_z, c0);
+        double px = c0[0] + gal_x(cur_gal) + A.cam.px, py = c0[1] + gal_y(cur_gal) + A.cam.py,
+               pz = c0[2] + gal_z(cur_gal) + A.cam.pz;
+        for (int x = sc_x - 2; x <= sc_x + 2; x++)
+            for (int y = sc_y - 2; y <= sc_y + 2; y++)
+                for (int z = sc_z - 2; z <= sc_z + 2; z++) {
+                    if (x == sc_x && y == sc_y && z == sc_z) continue;
+                    sc_center(x, y, z, c);
+                    float sx, sy, dep;
+                    if (!project((float)(c[0] - px), (float)(c[1] - py), (float)(c[2] - pz), &sx, &sy, &dep)) continue;
+                    float rad = fo * 7.0e6f / dep;
+                    if (sx < -rad || sx > SCR_W + rad || sy < -rad || sy > SCR_H + rad) continue;
+                    uint32_t h = sc_seed_of(x, y, z);
+                    float t = (h & 255) / 255.0f;
+                    haze_blob(sx, sy, rad, 0.22f, (int)(150 + 60 * t), (int)(130 + 30 * t), (int)(220 - 80 * t));
+                    haze_blob(sx, sy, rad * 0.3f, 0.25f, 230, 210, 200);
+                }
     }
     /* galaxies: a core and a tilted disc of blobs; ours too once we are far outside it */
     double cd = sqrt(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz);
@@ -789,10 +852,10 @@ static void draw_hud(void) {
     gfx_shade(0, 0, SCR_W, 15);
     static char reg[40];
     static int32_t rsx = 0x7FFFFFFF, rsy, rsz;
-    static int rgal = -1;
-    if (rsx != csx || rsy != csy || rsz != csz || rgal != cur_gal) {   /* only changes between sectors */
+    static uint32_t rgal = 1;
+    if (rsx != csx || rsy != csy || rsz != csz || rgal != galaxy_seed) {   /* only changes between sectors */
         snprintf(reg, sizeof reg, "%s", galaxy_region(A.cam.px, A.cam.py, A.cam.pz));
-        rsx = csx; rsy = csy; rsz = csz; rgal = cur_gal;
+        rsx = csx; rsy = csy; rsz = csz; rgal = galaxy_seed;
     }
     gfx_textf(3, 2, C_DIM, "%s", reg);
     double rc = sqrt(A.cam.px * A.cam.px + A.cam.pz * A.cam.pz);

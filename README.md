@@ -27,6 +27,14 @@ stars and planets, and your discovery log are kept on the SD card.
   19 million light-years across. Each sits in its own 1.15 Mly cell of a shuffled grid, so they are
   spread evenly with no clumping, and no two are closer than about 230,000 ly. Each galaxy has its
   own seed, so its own arms, names and stars.
+- The universe is a lattice of superclusters, roughly 50 million ly apart (each nudged at random
+  by up to 16 Mly), and it goes on without end. Each supercluster has its own seed and its own
+  galaxies; the one you start in is the original universe. Only the supercluster you are in is
+  held in memory, so there is no limit on how many there are.
+- Galaxies and superclusters have no names until you give them one (N), and only named ones are
+  labelled on the map. Names are saved on the SD card.
+- Other superclusters are faint glowing clouds in the sky; fly far enough (up to 20 million ly/s)
+  and you cross into the next one. On the map, zoom out past about 40 Mly to see them.
 - Other galaxies are faint smudges in the sky. Target one and the autopilot crosses to it; at about
   80,000 ly from its centre you are inside it.
 
@@ -73,10 +81,10 @@ Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md)
 
 | View | Keys |
 |---|---|
-| Free flight | Arrows: turn · Q/E: roll · =/-: faster/slower · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · B: bookmark · N: name star · J: journal · G: galaxy map |
+| Free flight | Arrows: turn · Q/E: roll · =/-: faster/slower · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · B: bookmark · N: name star or galaxy · J: journal · G: galaxy map |
 | Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · N: name · B: bookmark · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
-| Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump · N/P: next/previous galaxy · ESC: back |
+| Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump (on a supercluster: go there) · N: name the galaxy or supercluster · ESC: back |
 | Everywhere | F5: screenshot · F10: settings · H: help · P: frame timing |
 
 ## SD card
@@ -87,9 +95,9 @@ first use:
 | File | Contents |
 |---|---|
 | `settings.txt` | F10 settings, as `key=value` lines |
-| `bookmarks.txt` | One bookmark a line: universe seed, galaxy, position, name |
-| `names.txt` | Your names for stars and planets |
-| `log.txt` | Every system you have entered, with its star, planets and any life found |
+| `bookmarks.txt` | One bookmark a line: `S x y z` (supercluster), universe seed, galaxy, position, name |
+| `names.txt` | Your names for stars, planets, galaxies and superclusters |
+| `log.txt` | Every system you have entered, with its star, planets and any life found (lines from outside the home supercluster start with `S x y z`) |
 | `shot_NNN.bmp` | F5 screenshots, 320×320 24-bit BMP |
 
 All are plain text and can be edited on a computer. Without a card PicoSpace runs as before and
@@ -122,7 +130,7 @@ CalcIDE.
 | Galaxy sample points | 78 KB |
 | Shared arena: star caches, Milky Way glow, planet texture and lookup tables | 164 KB |
 | Deep-sky lists, galaxies (2048 max, 6 bytes each), bookmarks, names, discovery log, FatFs | ~36 KB |
-| Heap left | ~10 KB |
+| Heap left | ~7.6 KB |
 
 ## Desktop build
 

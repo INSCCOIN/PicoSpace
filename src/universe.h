@@ -47,7 +47,6 @@ void   star_gen(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx);
 void   star_gen_lite(star_t *s, int32_t sx, int32_t sy, int32_t sz, int idx);   /* physics only, no names */
 const char *galaxy_region(double x, double y, double z);      /* "Kessa Arm" etc. */
 const char *star_kind_name(int kind);
-const char *galaxy_name(void);
 void   make_name(uint64_t seed, char *out, int len);
 void   temp_color(float T, uint8_t *r, uint8_t *g, uint8_t *b);
 float  galaxy_arm(double x, double z);                       /* 1 on a spiral arm, ~0 between */
@@ -72,13 +71,27 @@ static inline double gal_x(int i);
 static inline double gal_y(int i);
 static inline double gal_z(int i);
 uint32_t gal_seed(int i);          /* its name and colour come from this */
-const char *gal_name(int i);       /* valid until the 4th call after */
+const char *gal_name(int i);       /* your name for it, or "Unnamed" (store.c) */
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b);
 extern galaxy_t gals[NGAL_MAX];
 extern int ngal;                   /* galaxies in this universe, 48..2048 */
 extern int cur_gal;
 extern uint32_t universe_seed;
-void universe_init(uint32_t useed, int count);                /* also enters galaxy 0 */
+void universe_init(uint32_t useed, int count);                /* home supercluster, galaxy 0 */
+
+/* ---------------- superclusters ----------------
+ * The universe is a grid of 50 Mly cells, one supercluster in each, placed
+ * at a random spot within 10 Mly of the cell's centre. A supercluster holds
+ * the galaxies above (a cube ~19 Mly across); only the one you are in is
+ * kept in memory. Supercluster (0,0,0) is home and is centred on 0,0,0. */
+#define SC_CELL   50.0e6
+#define SC_JITTER 16.0e6
+extern int16_t sc_x, sc_y, sc_z;   /* the supercluster you are in */
+extern uint32_t sc_seed;
+uint32_t sc_seed_of(int x, int y, int z);
+void sc_center(int x, int y, int z, double out[3]);   /* ly, in the universe frame */
+void sc_enter(int x, int y, int z);                  /* regenerates its galaxies; keeps cur_gal unset */
+const char *sc_name(int x, int y, int z);            /* your name for it, or "Unnamed" (store.c) */
 void galaxy_enter(int i);
 
 static inline double gal_x(int i) { return gals[i].x * GAL_UNIT; }

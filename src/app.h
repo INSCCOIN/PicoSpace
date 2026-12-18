@@ -67,11 +67,13 @@ void settings_apply(void);
 /* the SD card store: bookmarks, names, the discovery log, screenshots */
 typedef struct {
     uint32_t useed; int gal;
+    int16_t scx, scy, scz;         /* its supercluster */
     double x, y, z;
     char name[24];
 } bookmark_t;
 typedef struct {
     uint32_t gseed; int32_t sx, sy, sz; int16_t idx, body;
+    int16_t scx, scy, scz;         /* the discovery's supercluster */
     char name[24];
 } entry_t;                         /* a discovery (body 0 star) or a user's name */
 #define MAX_BM   64
@@ -88,6 +90,12 @@ void log_visit(const star_t *s, const system_t *sys);  /* first visits go in the
 void log_go(int i);
 void log_del(int i);              /* from the journal and log.txt */
 void name_set(const star_t *s, int body, const char *name);
+void name_galaxy(int i, const char *name);          /* in the current supercluster */
+void name_sc(int x, int y, int z, const char *name);
+const char *gal_name_seed(uint32_t gseed);           /* by galaxy seed, any supercluster */
+int  named_galaxies(int *out, int max);              /* named ones in this supercluster */
+int  named_scs(int16_t *xyz, int max);               /* named superclusters: x,y,z triples */
+void sc_jump(int x, int y, int z);                   /* to a supercluster's central galaxy */
 void screenshot(void);
 void toast(const char *fmt, ...);
 void ui_input(const char *title, const char *init, void (*done)(const char *));

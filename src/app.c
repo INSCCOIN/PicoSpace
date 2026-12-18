@@ -108,8 +108,9 @@ static void settings_key(int k) {
             universe_jump(0);
             app_set_view(V_SPACE);
         } else if (S.ngal != set_ngal0) {            /* same universe, more or fewer galaxies */
-            int g = cur_gal;
+            int g = cur_gal, x = sc_x, y = sc_y, z = sc_z;
             universe_init(S.seed, S.ngal);
+            if (x || y || z) { sc_enter(x, y, z); cur_gal = -1; }
             if (g < ngal) galaxy_enter(g);
             else { universe_jump(0); app_set_view(V_SPACE); }
         }
@@ -247,5 +248,7 @@ void fmt_dist_ly(char *buf, int len, double ly) {
     else if (ly < 10) snprintf(buf, len, "%.3f ly", ly);
     else if (ly < 10000) snprintf(buf, len, "%.1f ly", ly);
     else if (ly < 1e6) snprintf(buf, len, "%.1f kly", ly / 1000.0);
-    else snprintf(buf, len, "%.2f Mly", ly / 1e6);
+    else if (ly < 1e8) snprintf(buf, len, "%.2f Mly", ly / 1e6);
+    else if (ly < 1e9) snprintf(buf, len, "%.0f Mly", ly / 1e6);
+    else snprintf(buf, len, "%.2f Gly", ly / 1e9);
 }
