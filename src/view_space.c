@@ -329,6 +329,7 @@ static void gal_rel(int i, double *o) {           /* galaxy i relative to the ca
 #define RE_LY   6.734e-10                /* an Earth radius, ly */
 #define RS_LY   (0.00465 * AU_LY)        /* a solar radius, ly */
 static int lsys_on;
+static int lidx = -1;                     /* its index in the near star list */
 static star_t lstar;
 static system_t lsys;
 static uint64_t lkey;
@@ -350,7 +351,14 @@ static void planet_world(int i, double *o) {
 
 static void cache_star(int i, star_t *s);
 static void lsys_update(void) {
-    if (A.has_target && A.tkind == T_PLANET) return;                 /* keep the system of the planet you follow */
+    if (A.has_target && A.tkind == T_PLANET) {                       /* keep the system of the planet you follow */
+        lidx = -1;
+        for (int i = 0; i < ncache; i++) {
+            cstar_t *c = &cache[i];
+            if (c->idx == lstar.idx && csx + c->dx == lstar.sx && csy + c->dy == lstar.sy && csz + c->dz == lstar.sz) { lidx = i; break; }
+        }
+        return;
+    }
     float cx = (float)(A.cam.px - cox), cy = (float)(A.cam.py - coy), cz = (float)(A.cam.pz - coz);
     int best = -1;
     float bd = (float)(LSYS_R * LSYS_R);
@@ -358,6 +366,7 @@ static void lsys_update(void) {
         float dx = cache[i].x - cx, dy = cache[i].y - cy, dz = cache[i].z - cz, d = dx * dx + dy * dy + dz * dz;
         if (d < bd) { bd = d; best = i; }
     }
+    lidx = best;
     if (best < 0) { lsys_on = 0; lkey = 0; return; }
     cstar_t *c = &cache[best];
     uint64_t key = ((uint64_t)(uint32_t)(csx + c->dx) * 73856093u) ^ ((uint64_t)(uint32_t)(csy + c->dy) << 20) ^
@@ -996,6 +1005,9 @@ HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float 
         if (far && abs(fsx + c->dx - csx) <= CACHE_R && abs(fsy + c->dy - csy) <= CACHE_R &&
             abs(fsz + c->dz - csz) <= CACHE_R) continue;          /* already in the near list */
         float x = c->x - cx, y = c->y - cy, z = c->z - cz;
+        if (!far && i == lidx && lsys_on) {          /* the star you are at: its exact place, not the list's rounded one */
+            x = (float)(lstar.x - A.cam.px); y = (float)(lstar.y - A.cam.py); z = (float)(lstar.z - A.cam.pz);
+        }
         float sx, sy, dep;
         if (!project(x, y, z, &sx, &sy, &dep)) continue;
         if (sx < -40 || sx > SCR_W + 40 || sy < -40 || sy > SCR_H + 40) continue;
@@ -1233,6 +1245,21 @@ static void draw_local(void) {
             int r0 = (int)rr + 1;
             for (int y = -r0; y <= r0; y++) for (int x = -r0; x <= r0; x++)
                 if (x * x + y * y <= rr * rr) gfx_pset((int)sx + x, (int)sy + y, rgb565((lstar.r + 255) / 2, (lstar.g + 255) / 2, (lstar.b + 255) / 2));
+        }
+    }
+    if (lstar.binary && lstar.c_kind != SK_BH) {   /* the companion star, on its own wide orbit */
+        rng_t q = { lstar.seed ^ 0xB1A7ull };
+        float a = rng_f(&q) * 6.2831853f, el = rng_range(&q, -0.3f, 0.3f), sep = lstar.c_sep * (float)AU_LY;
+        float c[3] = { srel[0] + cosf(a) * cosf(el) * sep, srel[1] + sinf(el) * sep, srel[2] + sinf(a) * cosf(el) * sep };
+        if (project(c[0], c[1], c[2], &sx, &sy, &dep)) {
+            float d2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+            draw_point(sx, sy, log10f(lstar.c_lum > 1e-9f ? lstar.c_lum : 1e-9f), d2, lstar.cr, lstar.cg, lstar.cb);
+            float rr = FOCAL * lstar.c_radius * (float)RS_LY / dep;
+            if (rr > 1.2f) {
+                int r0 = (int)rr + 1;
+                for (int y = -r0; y <= r0; y++) for (int x = -r0; x <= r0; x++)
+                    if (x * x + y * y <= rr * rr) gfx_pset((int)sx + x, (int)sy + y, rgb565((lstar.cr + 255) / 2, (lstar.cg + 255) / 2, (lstar.cb + 255) / 2));
+            }
         }
     }
     /* orbits: dotted ellipses */
