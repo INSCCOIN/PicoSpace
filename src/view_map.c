@@ -19,6 +19,8 @@ void map_enter(void) {
 
 /* map view: an offset from the cursor point to screen pixels from the centre */
 static float mc, ms, tc, ts;
+static float gx[NGAL_MAX], gy[NGAL_MAX];   /* galaxies on screen, last frame */
+static int hover = -1;                     /* the galaxy under the cursor */
 static inline void mproj(float dx, float dy, float dz, float *u, float *v) {
     float x = dx * mc - dz * ms, z = dx * ms + dz * mc;
     *u = x; *v = z * tc - dy * ts;
@@ -46,6 +48,19 @@ void map_key(int k) {
         A.mx = A.cam.px; A.mz = A.cam.pz;
         break;
     case K_ENTER: {
+        if (hover >= 0 && hover != cur_gal && A.mzoom < ZGAL * 0.5f) {
+            /* into the galaxy under the cursor, at the usual spot in its disc, facing its core */
+            A.cam.px = gals[hover].x - gals[cur_gal].x + 26000.0;
+            A.cam.py = gals[hover].y - gals[cur_gal].y + 20.0;
+            A.cam.pz = gals[hover].z - gals[cur_gal].z + 300.0;
+            A.cam.fw[0] = -1; A.cam.fw[1] = 0; A.cam.fw[2] = 0;
+            A.cam.up[0] = 0;  A.cam.up[1] = 1; A.cam.up[2] = 0;
+            A.cam.rt[0] = 0;  A.cam.rt[1] = 0; A.cam.rt[2] = 1;
+            A.cam.speed = 0;
+            A.has_target = 0; A.autopilot = 0;
+            app_set_view(V_SPACE);
+            break;
+        }
         A.cam.px = A.mx; A.cam.pz = A.mz; A.cam.py = 20;
         int g = map_gal_at(A.mx, A.mz);     /* in another galaxy: free flight switches to it */
         if (g >= 0) A.cam.py = gals[g].y - gals[cur_gal].y + 20;
@@ -110,31 +125,75 @@ void map_frame(void) {
         haze_add1(&hz, (int)hx, (int)hy, (int)(((c >> 8) & 0xF8) * w), (int)(((c >> 3) & 0xFC) * w),
                   (int)(((c << 3) & 0xF8) * w));
     }
-    /* the other galaxies, as glows, once zoomed out far enough */
+    /* where every galaxy falls on screen; the big ones glow in the haze */
     float hk = (float)MAP_HZ / SCR_W;
+    float gpr = 50000.0f * A.mzoom;                  /* a disc's radius in pixels */
+    hover = -1;
+    float hd = 1e9f;
     for (int i = 0; i < ngal; i++) {
-        if (i == cur_gal) continue;
         float u, v;
         mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), (float)(gals[i].y - gals[cur_gal].y),
               (float)(gals[i].z - gals[cur_gal].z - A.mz), &u, &v);
-        float hx = u * A.mzoom * hk + MAP_HZ / 2, hy = v * A.mzoom * hk + MAP_HZ / 2;
-        float rad = 50000.0f * A.mzoom * hk;
+        gx[i] = 160 + u * A.mzoom; gy[i] = 160 + v * A.mzoom;
+        float ex = gx[i] - 160, ey = gy[i] - 160, e = ex * ex + ey * ey, pick = gpr > 9 ? gpr : 9;
+        if (e < pick * pick && e < hd) { hd = e; hover = i; }
+        if (i == cur_gal || gpr * hk < 1.2f) continue;
+        float hx = gx[i] * hk, hy = gy[i] * hk, rad = gpr * hk;
         if (hx < -rad - 2 || hy < -rad - 2 || hx > MAP_HZ + rad + 2 || hy > MAP_HZ + rad + 2) continue;
-        if (rad < 1.2f) haze_add(&hz, hx, hy, gals[i].r * 2.5f, gals[i].g * 2.5f, gals[i].b * 2.5f);
-        else {
-            haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, gals[i].r * 0.9f, gals[i].g * 0.9f, gals[i].b * 0.9f);
-            haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
-        }
+        haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, gals[i].r * 0.9f, gals[i].g * 0.9f, gals[i].b * 0.9f);
+        haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
     }
     if (A.mzoom < ZGAL) {                /* our own galaxy, when its points thin out */
         float u, v;
         mproj((float)-A.mx, 0, (float)-A.mz, &u, &v);
-        float hx = u * A.mzoom * hk + MAP_HZ / 2, hy = v * A.mzoom * hk + MAP_HZ / 2;
-        haze_add(&hz, hx, hy, 600, 560, 500);
+        haze_add(&hz, (160 + u * A.mzoom) * hk, (160 + v * A.mzoom) * hk, 600, 560, 500);
     }
     haze_blur(&hz, 1);
     haze_blit(&hz, 1.0f);              /* clears the screen, chasing the DMA of the last frame */
     plat_wait();                       /* the whole framebuffer is free from here on */
+
+    /* scale */
+    double span = 100.0 / A.mzoom;
+    double nice = pow(10, floor(log10(span)));
+    if (span / nice >= 5) nice *= 5; else if (span / nice >= 2) nice *= 2;
+    char buf[32];
+    int far_view = A.mzoom < ZGAL * 0.5f;
+
+    int rl_x[4], rl_y[4];
+    float rl_d[4];
+    if (far_view) {
+        /* range rings around the galaxy you are in, in its plane */
+        const uint16_t RING = rgb565(28, 40, 62);
+        for (int k = 1; k <= 4; k++) {
+            float rr = (float)(nice * k * 1.0);
+            int lx = 0, ly = 0;
+            for (int j = 0; j <= 48; j++) {
+                float an = j * (6.2831853f / 48), u, v;
+                mproj((float)(-A.mx) + rr * cosf(an), 0, (float)(-A.mz) + rr * sinf(an), &u, &v);
+                int x = 160 + (int)(u * A.mzoom), y = 160 + (int)(v * A.mzoom);
+                if (j && (j & 1)) gfx_line(lx, ly, x, y, RING);
+                lx = x; ly = y;
+            }
+            float u, v;
+            mproj((float)(-A.mx) + rr * 0.7071f, 0, (float)(-A.mz) - rr * 0.7071f, &u, &v);
+            rl_x[k - 1] = 160 + (int)(u * A.mzoom) + 3; rl_y[k - 1] = 160 + (int)(v * A.mzoom) - 6;
+            rl_d[k - 1] = rr;
+        }
+        /* small galaxies: a soft dot with a bright core; when tilted, a line down to the plane */
+        for (int i = 0; i < ngal; i++) {
+            if (gx[i] < -4 || gx[i] > SCR_W + 4 || gy[i] < -4 || gy[i] > SCR_H + 4) continue;
+            if (ts > 0.12f) {
+                float u, v;
+                mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), 0, (float)(gals[i].z - gals[cur_gal].z - A.mz), &u, &v);
+                gfx_line((int)gx[i], (int)gy[i], 160 + (int)(u * A.mzoom), 160 + (int)(v * A.mzoom), rgb565(22, 30, 48));
+            }
+            if (gpr * hk >= 1.2f && i != cur_gal) continue;
+            int r = gals[i].r, g = gals[i].g, b = gals[i].b;
+            float f = ngal > 100 ? 0.3f : 0.45f;         /* dimmer when there are many */
+            gfx_glow(gx[i], gy[i], 1.8f + gpr * 0.6f, (int)(r * f), (int)(g * f), (int)(b * f));
+            gfx_add((int)gx[i], (int)gy[i], 90, 85, 70);
+        }
+    }
 
     /* you are here, with the direction you face */
     float u, v, fu, fv;
@@ -144,17 +203,78 @@ void map_frame(void) {
     mproj(A.cam.fw[0], A.cam.fw[1], A.cam.fw[2], &fu, &fv);
     float fl = sqrtf(fu * fu + fv * fv);
     if (fl > 0.1f) gfx_line(yx, yy, yx + (int)(fu / fl * 10), yy + (int)(fv / fl * 10), C_WARN);
-    /* cursor */
+
+    /* names: nearest the cursor first, only where they fit */
+    if (far_view) {
+        static int16_t lx[NGAL_MAX], ly[NGAL_MAX], lw[NGAL_MAX];
+        static uint16_t ord[NGAL_MAX];
+        int n = 0, nl = 0;
+        for (int i = 0; i < ngal; i++) {
+            if (gx[i] < 0 || gx[i] > SCR_W || gy[i] < 18 || gy[i] > SCR_H - 54) continue;
+            float d = (gx[i] - 160) * (gx[i] - 160) + (gy[i] - 160) * (gy[i] - 160);
+            int j = n++;
+            while (j > 0) {
+                int o = ord[j - 1];
+                float od = (gx[o] - 160) * (gx[o] - 160) + (gy[o] - 160) * (gy[o] - 160);
+                if (od <= d) break;
+                ord[j] = ord[j - 1]; j--;
+            }
+            ord[j] = (uint16_t)i;
+        }
+        /* keep the cursor and you clear */
+        lx[nl] = 146; ly[nl] = 146; lw[nl++] = 28;
+        lx[nl] = yx - 6; ly[nl] = yy - 6; lw[nl++] = 12;
+        if (hover >= 0) {                      /* the hovered name, drawn later beside its bracket */
+            int hs = 11 + (int)(gpr > 40 ? 40 : gpr);
+            lx[nl] = (int16_t)(gx[hover] + hs + 3); ly[nl] = (int16_t)(gy[hover] - hs);
+            lw[nl++] = (int16_t)(FONT_W * (int)strlen(gals[hover].name) + 4);
+        }
+        for (int k = 0; k < 4; k++) {          /* ring distances, where they fit */
+            fmt_dist_ly(buf, sizeof buf, rl_d[k]);
+            int x = rl_x[k], y = rl_y[k], w = FONT_W * (int)strlen(buf), clash = 0;
+            if (x < 0 || x + w > SCR_W || y < 40 || y > SCR_H - 54) continue;
+            for (int j = 0; j < nl && !clash; j++)
+                clash = x < lx[j] + lw[j] + 4 && lx[j] < x + w + 4 && y < ly[j] + FONT_H && ly[j] < y + FONT_H;
+            if (clash) continue;
+            lx[nl] = (int16_t)x; ly[nl] = (int16_t)y; lw[nl++] = (int16_t)w;
+            gfx_text(x, y, buf, rgb565(55, 70, 100));
+        }
+        int maxl = nl + (ngal > 100 ? 14 : 20);
+        for (int k = 0; k < n && nl < maxl; k++) {
+            int i = ord[k];
+            if (i == hover) continue;
+            int w = FONT_W * (int)strlen(gals[i].name);
+            int x = (int)gx[i] + 5, y = (int)gy[i] - FONT_H / 2;
+            if (x + w > SCR_W - 2) x = (int)gx[i] - 5 - w;
+            int clash = 0;
+            for (int j = 0; j < nl && !clash; j++)
+                clash = x < lx[j] + lw[j] + 4 && lx[j] < x + w + 4 && y < ly[j] + FONT_H && ly[j] < y + FONT_H;
+            if (clash) continue;
+            lx[nl] = (int16_t)x; ly[nl] = (int16_t)y; lw[nl++] = (int16_t)w;
+            gfx_text(x, y, gals[i].name, i == cur_gal ? C_WARN : rgb565(120, 135, 165));
+        }
+    }
+
+    /* cursor, and a bracket on the galaxy under it */
     gfx_line(150, 160, 156, 160, C_ACCENT); gfx_line(164, 160, 170, 160, C_ACCENT);
     gfx_line(160, 150, 160, 156, C_ACCENT); gfx_line(160, 164, 160, 170, C_ACCENT);
+    if (hover >= 0 && far_view) {
+        int x = (int)gx[hover], y = (int)gy[hover], s = 11 + (int)(gpr > 40 ? 40 : gpr), l = 4;
+        uint16_t c = C_ACCENT;
+        gfx_line(x - s, y - s, x - s + l, y - s, c); gfx_line(x - s, y - s, x - s, y - s + l, c);
+        gfx_line(x + s, y - s, x + s - l, y - s, c); gfx_line(x + s, y - s, x + s, y - s + l, c);
+        gfx_line(x - s, y + s, x - s + l, y + s, c); gfx_line(x - s, y + s, x - s, y + s - l, c);
+        gfx_line(x + s, y + s, x + s - l, y + s, c); gfx_line(x + s, y + s, x + s, y + s - l, c);
+        int w = FONT_W * (int)strlen(gals[hover].name);
+        gfx_fill(x + s + 3, y - s - 1, w + 4, FONT_H + 1, C_BLACK);
+        gfx_text(x + s + 5, y - s, gals[hover].name, c);
+    }
 
     /* scale bar */
-    double span = 100.0 / A.mzoom;
-    double nice = pow(10, floor(log10(span)));
-    if (span / nice >= 5) nice *= 5; else if (span / nice >= 2) nice *= 2;
     int bar = (int)(nice * A.mzoom);
-    char buf[32];
     gfx_line(SCR_W - 8 - bar, 34, SCR_W - 8, 34, C_DIM);
+    gfx_line(SCR_W - 8 - bar, 31, SCR_W - 8 - bar, 37, C_DIM);
+    gfx_line(SCR_W - 8, 31, SCR_W - 8, 37, C_DIM);
     fmt_dist_ly(buf, sizeof buf, nice);
     gfx_text(SCR_W - 8 - FONT_W * (int)strlen(buf), 20, buf, C_DIM);
 
@@ -162,33 +282,32 @@ void map_frame(void) {
     gfx_textf(3, 2, C_ACCENT, "%s galaxy", galaxy_name());
     gfx_textf(SCR_W - 3 - FONT_W * 14, 2, C_DIM, "galaxy %3d/%d", cur_gal + 1, ngal);
 
+    /* what is under the cursor */
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
-    int cg = map_gal_at(A.mx, A.mz);
-    if (cg >= 0 && cg != cur_gal) gfx_textf(3, SCR_H - 38, C_ACCENT, "%s galaxy", gals[cg].name);
-    else gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));
-    double dc = sqrt(A.mx * A.mx + A.mz * A.mz);
-    double dx = A.mx - A.cam.px, dz = A.mz - A.cam.pz, dy = A.cam.py - 20, dy2 = dy * dy;
-    fmt_dist_ly(buf, sizeof buf, dc);
-    gfx_textf(3, SCR_H - 26, C_DIM, "From core %s", buf);
-    fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dz * dz + dy2));
-    gfx_textf(164, SCR_H - 26, C_DIM, "From you %s", buf);
-    gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", galaxy_density(A.mx, 0, A.mz));
-    gfx_text(SCR_W - 3 - FONT_W * 20, SCR_H - 13, "ENTER jump   H help", C_DIM);
-    if (A.mzoom < ZGAL * 0.5f) {         /* names of the galaxies in view, where they fit */
-        int lx[NGAL_MAX], ly[NGAL_MAX], nl = 0;
-        for (int i = 0; i < ngal; i++) {
-            float gu, gv;
-            mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), (float)(gals[i].y - gals[cur_gal].y),
-                  (float)(gals[i].z - gals[cur_gal].z - A.mz), &gu, &gv);
-            int x = 160 + (int)(gu * A.mzoom), y = 160 + (int)(gv * A.mzoom);
-            if (x < 0 || x > SCR_W - 30 || y < 18 || y > SCR_H - 54) continue;
-            int w = FONT_W * (int)strlen(gals[i].name), clash = 0;
-            for (int j = 0; j < nl && !clash; j++)
-                clash = x + 5 < lx[j] + 72 && lx[j] < x + 5 + w && abs(y - ly[j]) < FONT_H;
-            if (clash) continue;
-            lx[nl] = x + 5; ly[nl++] = y;
-            gfx_text(x + 5, y + 4, gals[i].name, i == cur_gal ? C_WARN : C_DIM);
-        }
+    gfx_shade(0, SCR_H - 40, SCR_W, 40);
+    gfx_line(0, SCR_H - 41, SCR_W - 1, SCR_H - 41, rgb565(30, 45, 70));
+    int other = hover >= 0 && hover != cur_gal && far_view;
+    double dx, dy, dz;
+    if (other) {
+        dx = gals[hover].x - gals[cur_gal].x - A.cam.px; dy = gals[hover].y - gals[cur_gal].y - A.cam.py;
+        dz = gals[hover].z - gals[cur_gal].z - A.cam.pz;
+        gfx_textf(3, SCR_H - 38, C_ACCENT, "%s galaxy", gals[hover].name);
+        gfx_textf(SCR_W - 3 - FONT_W * 12, SCR_H - 38, C_DIM, "seed %u", (unsigned)(gals[hover].seed % 100000));
+        fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dy * dy + dz * dz));
+        gfx_textf(3, SCR_H - 26, C_TEXT, "%s from you", buf);
+        gfx_text(3, SCR_H - 13, "Spiral galaxy", C_DIM);
+        gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, "ENTER fly in   H help", C_ACCENT);
+    } else {
+        dx = A.mx - A.cam.px; dz = A.mz - A.cam.pz; dy = A.cam.py - 20;
+        gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));
+        fmt_dist_ly(buf, sizeof buf, sqrt(A.mx * A.mx + A.mz * A.mz));
+        gfx_textf(3, SCR_H - 26, C_DIM, "From core %s", buf);
+        fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dz * dz + dy * dy));
+        gfx_textf(164, SCR_H - 26, C_DIM, "From you %s", buf);
+        float dens = (float)galaxy_density(A.mx, 0, A.mz);
+        if (dens > 1e-5f) gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", dens);
+        else gfx_text(3, SCR_H - 13, "Empty space", C_DIM);
+        gfx_text(SCR_W - 3 - FONT_W * 20, SCR_H - 13, "ENTER jump   H help", C_DIM);
     }
     if (A.help) hud_help(HELP);
 }
