@@ -358,8 +358,7 @@ static void sc_check(void) {
     reset_lists();
     A.has_target = 0; A.autopilot = 0;
     const char *n = sc_name(bx, by, bz);
-    if (strcmp(n, "Unnamed")) toast("Entering the %s supercluster", n);
-    else toast("Entering an unnamed supercluster");
+    toast("Entering the %s supercluster", n);
 }
 
 static void galaxy_check(void) {
@@ -375,8 +374,7 @@ static void galaxy_check(void) {
         reset_lists();
         if (was_target || A.has_target) { A.has_target = 0; A.autopilot = 0; }
         if (was_target) A.cam.speed = 0;
-        if (strcmp(gal_name(i), "Unnamed")) toast("Entering the %s galaxy", gal_name(i));
-        else toast("Entering an unnamed galaxy");
+        toast("Entering the %s galaxy", gal_name(i));
         return;
     }
 }

@@ -31,6 +31,9 @@ static inline void mproj(float dx, float dy, float dz, float *u, float *v) {
 static int hsc;                            /* a supercluster under the cursor */
 static int hsx, hsy, hsz, hsu, hsv;        /* its cell and screen spot */
 static double hsd;                         /* its distance from you */
+#define NSCL 12
+static int16_t scl[NSCL][5];               /* supercluster labels near the cursor: x y z u v */
+static int nscl;
 static float scu(int x, int y, int z, float *u, float *v) {   /* a supercluster on screen; returns its radius */
     double c0[3], c[3];
     sc_center(sc_x, sc_y, sc_z, c0);
@@ -187,7 +190,7 @@ void map_frame(void) {
         haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
         haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
     }
-    hsc = 0;
+    hsc = 0; nscl = 0;
     if (A.mzoom < ZSC) {                 /* the superclusters around the cursor */
         double c0[3];
         sc_center(sc_x, sc_y, sc_z, c0);
@@ -211,6 +214,11 @@ void map_frame(void) {
                     if (hr < 1.0f) hr = 1.0f;
                     haze_splat(&hz, u * hk, v * hk, hr > 80 ? 80 : hr, r * 0.55f, g * 0.55f, b * 0.55f);
                     haze_splat(&hz, u * hk, v * hk, hr * 0.35f, r * 0.9f, g * 0.9f, b * 0.9f);
+                    if (nscl < NSCL && u > 0 && u < SCR_W - 40 && v > 18 && v < SCR_H - 54 &&
+                        (u - 160) * (u - 160) + (v - 160) * (v - 160) < 110 * 110) {
+                        int16_t *L = scl[nscl++];
+                        L[0] = (int16_t)x; L[1] = (int16_t)y; L[2] = (int16_t)z; L[3] = (int16_t)u; L[4] = (int16_t)v;
+                    }
                     float ex = u - 160, ey = v - 160, e = ex * ex + ey * ey, pick = rad > 10 ? rad * 0.7f : 10;
                     if (e < pick * pick && e < best && (A.mzoom < ZSC * 0.5f || x != sc_x || y != sc_y || z != sc_z)) {
                         best = e; hsc = 1; hsx = x; hsy = y; hsz = z; hsu = (int)u; hsv = (int)v;
@@ -322,7 +330,7 @@ void map_frame(void) {
         if (maxl > NLAB) maxl = NLAB;   /* names can be turned off (F10) */
         for (int k = 0; k < n && nl < maxl; k++) {
             int i = ord[k];
-            if (i == hover || !strcmp(gal_name(i), "Unnamed")) continue;
+            if (i == hover) continue;
             int w = FONT_W * (int)strlen(gal_name(i));
             int x = (int)gx[i] + 5, y = (int)gy[i] - FONT_H / 2;
             if (x + w > SCR_W - 2) x = (int)gx[i] - 5 - w;
@@ -368,6 +376,20 @@ void map_frame(void) {
             scu(xyz[k * 3], xyz[k * 3 + 1], xyz[k * 3 + 2], &u, &v);
             if (u < 0 || u > SCR_W - 20 || v < 18 || v > SCR_H - 54) continue;
             gfx_text((int)u + 5, (int)v - FONT_H / 2, sc_name(xyz[k * 3], xyz[k * 3 + 1], xyz[k * 3 + 2]), rgb565(150, 130, 190));
+        }
+        int16_t bx[NSCL + 2], by[NSCL + 2], bw[NSCL + 2];
+        int nb = 0;
+        bx[nb] = 146; by[nb] = 146; bw[nb++] = 28;           /* keep the cursor clear */
+        for (int k = 0; k < nscl; k++) {
+            int16_t *L = scl[k];
+            if (hsc && L[0] == hsx && L[1] == hsy && L[2] == hsz) continue;
+            const char *nm = sc_name(L[0], L[1], L[2]);
+            int w = FONT_W * (int)strlen(nm), x = L[3] + 5, y = L[4] - FONT_H / 2, clash = 0;
+            for (int j = 0; j < nb && !clash; j++)
+                clash = x < bx[j] + bw[j] + 4 && bx[j] < x + w + 4 && y < by[j] + FONT_H && by[j] < y + FONT_H;
+            if (clash || x + w > SCR_W) continue;
+            bx[nb] = (int16_t)x; by[nb] = (int16_t)y; bw[nb++] = (int16_t)w;
+            gfx_text(x, y, nm, rgb565(110, 100, 140));
         }
     }
     if (hsc) {

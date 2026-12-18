@@ -199,10 +199,18 @@ static void name_line(char *l) {
 
 /* galaxies: body -1, gseed = galaxy seed, sx = supercluster seed, sy = index.
  * superclusters: body -2, gseed = its seed, sx,sy,sz = its cell. */
+static const char *gen_name(uint64_t seed) {   /* made from the seed: nothing stored */
+    static char buf[4][14];
+    static int k;
+    char *b = buf[k = (k + 1) & 3];
+    make_name(seed, b, 12);
+    return b;
+}
+
 const char *gal_name_seed(uint32_t g) {
     for (int i = nnames - 1; i >= 0; i--)
-        if (names[i].body == -1 && names[i].gseed == g) return names[i].name[0] ? names[i].name : "Unnamed";
-    return "Unnamed";
+        if (names[i].body == -1 && names[i].gseed == g && names[i].name[0]) return names[i].name;
+    return gen_name(mix64(g + 999));                 /* as galaxy_init names it */
 }
 const char *gal_name(int i) { return gal_name_seed(gal_seed(i)); }
 
@@ -210,7 +218,7 @@ const char *sc_name(int x, int y, int z) {
     uint32_t sd = sc_seed_of(x, y, z);
     for (int i = nnames - 1; i >= 0; i--)
         if (names[i].body == -2 && names[i].gseed == sd && names[i].name[0]) return names[i].name;
-    return "Unnamed";
+    return gen_name(mix64(sd + 31337));
 }
 
 int named_galaxies(int *out, int max) {

@@ -31,8 +31,8 @@ stars and planets, and your discovery log are kept on the SD card.
   by up to 16 Mly), and it goes on without end. Each supercluster has its own seed and its own
   galaxies; the one you start in is the original universe. Only the supercluster you are in is
   held in memory, so there is no limit on how many there are.
-- Galaxies and superclusters have no names until you give them one (N), and only named ones are
-  labelled on the map. Names are saved on the SD card.
+- Galaxies and superclusters get names made from their seeds (nothing stored), and you can rename
+  any of them (N). Your names are saved on the SD card.
 - Other superclusters are faint glowing clouds in the sky; fly far enough (up to 20 million ly/s)
   and you cross into the next one. On the map, zoom out past about 40 Mly to see them.
 - Other galaxies are faint smudges in the sky. Target one and the autopilot crosses to it; at about
