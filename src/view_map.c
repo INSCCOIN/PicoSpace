@@ -168,16 +168,13 @@ void map_frame(void) {
     float rl_d[4];
     if (far_view) {
         /* range rings around the galaxy you are in, in its plane */
-        const uint16_t RING = rgb565(28, 40, 62);
+        const uint16_t RING = rgb565(45, 60, 90);
         for (int k = 1; k <= 4; k++) {
             float rr = (float)(nice * k * 1.0);
-            int lx = 0, ly = 0;
-            for (int j = 0; j <= 48; j++) {
-                float an = j * (6.2831853f / 48), u, v;
+            for (int j = 0; j < 120; j++) {       /* a fine dotted circle */
+                float an = j * (6.2831853f / 120), u, v;
                 mproj((float)(-A.mx) + rr * cosf(an), 0, (float)(-A.mz) + rr * sinf(an), &u, &v);
-                int x = 160 + (int)(u * A.mzoom), y = 160 + (int)(v * A.mzoom);
-                if (j && (j & 1)) gfx_line(lx, ly, x, y, RING);
-                lx = x; ly = y;
+                gfx_pset(160 + (int)(u * A.mzoom), 160 + (int)(v * A.mzoom), RING);
             }
             float u, v;
             mproj((float)(-A.mx) + rr * 0.7071f, 0, (float)(-A.mz) - rr * 0.7071f, &u, &v);
@@ -187,11 +184,6 @@ void map_frame(void) {
         /* small galaxies: a soft dot with a bright core; when tilted, a line down to the plane */
         for (int i = 0; i < ngal; i++) {
             if (gx[i] < -4 || gx[i] > SCR_W + 4 || gy[i] < -4 || gy[i] > SCR_H + 4) continue;
-            if (ts > 0.12f) {
-                float u, v;
-                mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), 0, (float)(gals[i].z - gals[cur_gal].z - A.mz), &u, &v);
-                gfx_line((int)gx[i], (int)gy[i], 160 + (int)(u * A.mzoom), 160 + (int)(v * A.mzoom), rgb565(22, 30, 48));
-            }
             if (gpr * hk >= 1.2f && i != cur_gal) continue;
             uint8_t r, g, b;
             gal_color(i, &r, &g, &b);
@@ -262,6 +254,15 @@ void map_frame(void) {
     /* cursor, and a bracket on the galaxy under it */
     gfx_line(150, 160, 156, 160, C_ACCENT); gfx_line(164, 160, 170, 160, C_ACCENT);
     gfx_line(160, 150, 160, 156, C_ACCENT); gfx_line(160, 164, 160, 170, C_ACCENT);
+    if (hover >= 0 && far_view && hover != cur_gal && ts > 0.12f) {
+        /* how far above or below your galaxy's plane it is: a dotted drop to its foot */
+        float u, v;
+        mproj((float)(gals[hover].x - gals[cur_gal].x - A.mx), 0, (float)(gals[hover].z - gals[cur_gal].z - A.mz), &u, &v);
+        int fx = 160 + (int)(u * A.mzoom), fy = 160 + (int)(v * A.mzoom), x0 = (int)gx[hover], y0 = (int)gy[hover];
+        int n = abs(fy - y0) > abs(fx - x0) ? abs(fy - y0) : abs(fx - x0);
+        for (int k = 0; k <= n; k += 3) gfx_pset(x0 + (fx - x0) * k / (n ? n : 1), y0 + (fy - y0) * k / (n ? n : 1), C_DIM);
+        gfx_line(fx - 3, fy, fx + 3, fy, C_DIM);
+    }
     if (hover >= 0 && far_view) {
         int x = (int)gx[hover], y = (int)gy[hover], s = 11 + (int)(gpr > 40 ? 40 : gpr), l = 4;
         uint16_t c = C_ACCENT;
