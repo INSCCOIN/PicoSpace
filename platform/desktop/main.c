@@ -1,6 +1,7 @@
-/* Desktop harness: runs the exact PicoSpace code in an SDL2 window, or
- * headless from a script to take screenshots.
- *   picospace [--seed N]
+/* PicoSpace for Windows (and Linux): an SDL2 window of any size, or headless
+ * from a script to take screenshots. Saves go in the "data" folder beside
+ * the program.
+ *   picospace [--seed N] [--size W H]
  *   picospace --seed N --script "wait:500 hold:w:1500 key:tab shot:out.png"
  * Script steps: wait:MS  key:NAME  hold:NAME:MS  shot:FILE.png
  * Key names: up down left right enter esc tab space f1, or one character. */
@@ -10,6 +11,7 @@
 #include <SDL.h>
 #include "../../src/app.h"
 #include "../../src/platform.h"
+#include "../../src/gfx.h"
 
 static int headless;
 static uint32_t vclock;
@@ -19,6 +21,7 @@ static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_Texture *tex;
 static const uint16_t *last_fb;
+static int tex_w, tex_h, mx, my, mbtn, mdx, mdy, mwheel, look;
 
 static void push_key(int k) { int n = (kt + 1) & 63; if (n != kh) { keyq[kt] = k; kt = n; } }
 
@@ -35,6 +38,7 @@ static int map_sdl(SDL_Keycode s) {
     case SDLK_F1: return K_F1;
     case SDLK_F5: return K_F5;
     case SDLK_F10: return K_F10;
+    case SDLK_F11: return K_F11;
     case SDLK_KP_PLUS: return '+';
     case SDLK_KP_MINUS: return '-';
     default: return (s > 0 && s < 128) ? (int)s : -1;
@@ -46,6 +50,23 @@ static void pump(void) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) exit(0);
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            int w, h;
+            SDL_GetRendererOutputSize(ren, &w, &h);
+            gfx_resize(w, h);
+        }
+        if (e.type == SDL_MOUSEMOTION) { mx = e.motion.x; my = e.motion.y; mdx += e.motion.xrel; mdy += e.motion.yrel; }
+        if (e.type == SDL_MOUSEWHEEL) mwheel += e.wheel.y;
+        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+            int b = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_RIGHT ? 2 :
+                    e.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
+            mx = e.button.x; my = e.button.y;
+            if (e.type == SDL_MOUSEBUTTONDOWN) {
+                mbtn |= b;
+                if (b == 1) push_key(K_CLICK);
+                if (b == 2) push_key(K_RCLICK);
+            } else mbtn &= ~b;
+        }
         if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
             int k = map_sdl(e.key.keysym.sym);
             if (k < 0) continue;
@@ -54,6 +75,13 @@ static void pump(void) {
                 if (k >= 'a' && k <= 'z') k -= 32;
                 else if (k == '=') k = '+';
                 else if (k == '-') k = '_';
+            }
+            if (k == K_F11) {
+                if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+                    int fs = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+                    SDL_SetWindowFullscreen(win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                }
+                continue;
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) push_key(k);
             else if (e.type == SDL_KEYDOWN && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)) push_key(k);
@@ -73,36 +101,65 @@ int plat_battery(void) { return -1; }
 uint32_t plat_us(void) { return headless ? vclock * 1000u : (uint32_t)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()); }
 void plat_wait(void) {}
 int plat_mhz(void) { return 0; }
+int plat_mouse(int *x, int *y) { pump(); if (x) *x = mx; if (y) *y = my; return mbtn; }
+void plat_mouse_delta(int *dx, int *dy) { pump(); *dx = mdx; *dy = mdy; mdx = mdy = 0; }
+int plat_wheel(void) { pump(); int w = mwheel; mwheel = 0; return w; }
+void plat_mouse_look(int on) {
+    if (headless || on == look) return;
+    look = on;
+    SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+}
 void plat_wait_rows(int y) { (void)y; }
 
-/* the SD card is a folder: sdcard/PicoSpace/ (--nosd to go without) */
+/* saved files: the "data" folder beside the program (--nodata to go without) */
 #include <sys/stat.h>
-static int no_sd;
-static void sd_path(char *b, const char *name) { snprintf(b, 512, "sdcard/PicoSpace/%s", name); }
+#ifdef _WIN32
+#include <direct.h>
+#define mkdir1(p) _mkdir(p)
+#else
+#define mkdir1(p) mkdir(p, 0755)
+#endif
+static int no_data;
+static char data_dir[1024];
+static void data_path(char *b, const char *name) { snprintf(b, 1200, "%s%s", data_dir, name); }
 int plat_fs_ready(void) {
-    if (no_sd) return 0;
-    mkdir("sdcard", 0755); mkdir("sdcard/PicoSpace", 0755);
+    if (no_data) return 0;
+    if (!data_dir[0]) {
+        char *base = headless ? NULL : SDL_GetBasePath();
+        snprintf(data_dir, sizeof data_dir, "%sdata/", base ? base : "");
+        if (base) SDL_free(base);
+    }
+    char d[1024];
+    snprintf(d, sizeof d, "%s", data_dir);
+    d[strlen(d) - 1] = 0;
+    mkdir1(d);
     return 1;
 }
 void *plat_fopen(const char *name, int mode) {
     if (!plat_fs_ready()) return NULL;
-    char p[512]; sd_path(p, name);
+    char p[1200]; data_path(p, name);
     return fopen(p, mode == 2 ? "ab" : mode ? "wb" : "rb");
 }
 int plat_fwrite(void *f, const void *d, int n) { return (int)fwrite(d, 1, (size_t)n, f); }
 int plat_fread(void *f, void *d, int n) { return (int)fread(d, 1, (size_t)n, f); }
 int plat_fclose(void *f) { return fclose(f) == 0; }
 int plat_frename(const char *a, const char *b) {
-    if (no_sd) return 0;
-    char p[512], q[512]; sd_path(p, a); sd_path(q, b);
+    if (!plat_fs_ready()) return 0;
+    char p[1200], q[1200]; data_path(p, a); data_path(q, b);
+    remove(q);                                    /* Windows will not rename over a file */
     return rename(p, q) == 0;
 }
-int plat_fremove(const char *name) { if (no_sd) return 0; char p[512]; sd_path(p, name); return remove(p) == 0; }
+int plat_fremove(const char *name) { if (!plat_fs_ready()) return 0; char p[1200]; data_path(p, name); return remove(p) == 0; }
 
 void plat_present(const uint16_t *f) {
     last_fb = f;
     if (headless) return;
-    SDL_UpdateTexture(tex, NULL, f, SCR_W * 2);
+    if (tex_w != scr_w || tex_h != scr_h) {
+        if (tex) SDL_DestroyTexture(tex);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, scr_w, scr_h);
+        tex_w = scr_w; tex_h = scr_h;
+    }
+    SDL_UpdateTexture(tex, NULL, f, scr_w * 2);
     SDL_RenderClear(ren);
     SDL_RenderCopy(ren, tex, NULL, NULL);
     SDL_RenderPresent(ren);
@@ -124,13 +181,13 @@ static void chunk(FILE *f, const char *type, const uint8_t *d, uint32_t n) {
     uint8_t t[4]; be32(t, c); fwrite(t, 1, 4, f);
 }
 static void save_png(const char *path, const uint16_t *f) {
-    size_t raw_n = SCR_H * (1 + SCR_W * 3);
+    size_t raw_n = (size_t)scr_h * (1 + scr_w * 3);
     uint8_t *raw = malloc(raw_n), *z = malloc(raw_n + raw_n / 65535 * 5 + 64);
     size_t o = 0;
-    for (int y = 0; y < SCR_H; y++) {
+    for (int y = 0; y < scr_h; y++) {
         raw[o++] = 0;
-        for (int x = 0; x < SCR_W; x++) {
-            uint16_t p = f[y * SCR_W + x];
+        for (int x = 0; x < scr_w; x++) {
+            uint16_t p = f[y * scr_w + x];
             int r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
             raw[o++] = (uint8_t)(r * 255 / 31); raw[o++] = (uint8_t)(g * 255 / 63); raw[o++] = (uint8_t)(b * 255 / 31);
         }
@@ -147,7 +204,7 @@ static void save_png(const char *path, const uint16_t *f) {
     FILE *fp = fopen(path, "wb");
     if (!fp) { perror(path); exit(1); }
     fwrite("\x89PNG\r\n\x1a\n", 1, 8, fp);
-    uint8_t ih[13]; be32(ih, SCR_W); be32(ih + 4, SCR_H); ih[8] = 8; ih[9] = 2; ih[10] = ih[11] = ih[12] = 0;
+    uint8_t ih[13]; be32(ih, scr_w); be32(ih + 4, scr_h); ih[8] = 8; ih[9] = 2; ih[10] = ih[11] = ih[12] = 0;
     chunk(fp, "IHDR", ih, 13); chunk(fp, "IDAT", z, (uint32_t)zo); chunk(fp, "IEND", NULL, 0);
     fclose(fp);
     free(raw); free(z);
@@ -157,7 +214,8 @@ static void save_png(const char *path, const uint16_t *f) {
 static int keyname(const char *s) {
     static const struct { const char *n; int k; } t[] = {
         {"up", K_UP}, {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"enter", K_ENTER},
-        {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}, {"f5", K_F5}, {"f10", K_F10}, {"bs", K_BS}
+        {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}, {"f5", K_F5}, {"f10", K_F10}, {"bs", K_BS},
+        {"click", K_CLICK}, {"rclick", K_RCLICK}
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcmp(s, t[i].n)) return t[i].k;
     return (unsigned char)s[0];
@@ -181,6 +239,15 @@ static void run_script(char *s) {
             held[k & 255] = 1; push_key(k);
             run_ms(ms);
             held[k & 255] = 0;
+        } else if (!strncmp(tok, "mouse:", 6)) {        /* mouse:X,Y moves the pointer */
+            sscanf(tok + 6, "%d,%d", &mx, &my); mdx += 1;
+        } else if (!strncmp(tok, "wheel:", 6)) { mwheel += atoi(tok + 6); run_ms(33);
+        } else if (!strncmp(tok, "drag:", 5)) {          /* drag:DX,DY with the left button over ~0.3 s */
+            int dx = 0, dy = 0;
+            sscanf(tok + 5, "%d,%d", &dx, &dy);
+            mbtn |= 1;
+            for (int i = 0; i < 10; i++) { mdx += dx / 10; mdy += dy / 10; mx += dx / 10; my += dy / 10; run_ms(33); }
+            mbtn &= ~1;
         } else if (!strncmp(tok, "shot:", 5)) { save_png(tok + 5, last_fb); printf("saved %s\n", tok + 5); }
         else fprintf(stderr, "unknown step %s\n", tok);
     }
@@ -220,17 +287,17 @@ static void stats(uint32_t seed) {
 }
 
 /* time frames of each view; numbers are desktop µs, useful as ratios */
-#include <time.h>
-static double now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+static double now_us(void) { return (double)SDL_GetPerformanceCounter() * 1e6 / (double)SDL_GetPerformanceFrequency(); }
 static void bench_run(const char *name, int frames) {
     double t0 = now_us();
     for (int i = 0; i < frames; i++) { vclock += 33; app_frame(); }
     printf("%-22s %8.0f us/frame\n", name, (now_us() - t0) / frames);
 }
 static void bench(uint32_t seed) {
-    no_sd = 1;
+    no_data = 1;
     if (!seed) seed = 1;
     headless = 1; vclock = 1000;
+    gfx_resize(1280, 720);
     app_init(seed);
     bench_run("space still", 60);
     held[K_RIGHT] = 1; bench_run("space turning", 60); held[K_RIGHT] = 0;
@@ -258,12 +325,14 @@ int main(int argc, char **argv) {
     char *script = NULL;
     int go[4] = { 0, 0, 0, -1 };
     double pos[3] = { 0, 0, 0 };
+    int win_w = 1280, win_h = 720;
     int near_type = -1; double near_dist = 3;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--goto") && i + 4 < argc) for (int k = 0; k < 4; k++) go[k] = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--nosd")) no_sd = 1;
+        else if (!strcmp(argv[i], "--nodata")) no_data = 1;
+        else if (!strcmp(argv[i], "--size") && i + 2 < argc) { win_w = atoi(argv[i + 1]); win_h = atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "--pos") && i + 3 < argc) for (int k = 0; k < 3; k++) pos[k] = atof(argv[++i]);
         else if (!strcmp(argv[i], "--near") && i + 2 < argc) { near_type = atoi(argv[++i]); near_dist = atof(argv[++i]); }
         else if (!strcmp(argv[i], "--bench")) { bench(seed); return 0; }
@@ -272,6 +341,7 @@ int main(int argc, char **argv) {
     if (script) {
         headless = 1;
         vclock = 1000;
+        gfx_resize(win_w, win_h);
         app_init(seed);
         if (go[3] >= 0) {               /* start inside a given system: --goto sx sy sz idx */
             star_t s;
@@ -300,11 +370,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
-    win = SDL_CreateWindow("PicoSpace", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCR_W * 2, SCR_H * 2,
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    win = SDL_CreateWindow("PicoSpace", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                            SDL_WINDOW_RESIZABLE);
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    SDL_RenderSetLogicalSize(ren, SCR_W, SCR_H);
-    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCR_W, SCR_H);
+    SDL_GetRendererOutputSize(ren, &win_w, &win_h);
+    gfx_resize(win_w, win_h);
     app_init(seed);
     for (;;) app_frame();
 }

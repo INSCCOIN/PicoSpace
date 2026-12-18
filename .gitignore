@@ -3,3 +3,5 @@ platform/desktop/picospace
 *.png
 sdcard/
 !docs/screens/*.png
+platform/desktop/PicoSpace.exe
+data/

@@ -9,7 +9,7 @@ enum { V_SPACE, V_SYSTEM, V_BODY, V_MAP, V_JOURNAL };
 enum { T_STAR, T_DSO, T_GALAXY };
 
 /* One block of RAM shared by whichever view is active (the device has 520 KB). */
-#define ARENA_BYTES (164 * 1024)
+#define ARENA_BYTES (64 * 1024 * 1024)       /* no memory cap on the PC */
 extern uint8_t arena[ARENA_BYTES];
 
 typedef struct {
@@ -64,7 +64,7 @@ extern settings_t S;
 extern float focal;                /* from the field of view */
 void settings_apply(void);
 
-/* the SD card store: bookmarks, names, the discovery log, screenshots */
+/* saved to disk: bookmarks, names, the discovery log, screenshots */
 typedef struct {
     uint32_t useed; int gal;
     int16_t scx, scy, scz;         /* its supercluster */

@@ -12,9 +12,12 @@
 #include "rng.h"
 
 #define CACHE_R    2                     /* sectors each side of the camera */
-#define CACHE_MAX  2000
-#define HAZE_W     80
-#define FOCAL      focal                 /* from the field of view setting */
+#define CACHE_MAX  8000
+#define HAZE_H     160                   /* glow cells on the short side; the long side follows the window */
+#define HAZE_WMAX  800
+#define HAZE_W     (hz_w)
+static int hz_w = 80;
+#define FOCAL      (focal * scr_w / 320.0f)   /* from the field of view setting, across the window width */
 #define C_LY_S     31557600.0            /* 1 ly/s in units of c */
 #define NEAR_US    4000                  /* time per frame for new nearby sectors */
 #define FAR_US     2500                  /* ...and for the bright distant stars */
@@ -39,7 +42,9 @@ static uint8_t done[125];                /* which sectors of the cube are in the
 static int8_t oid[5][5][5];              /* sector offset -> index in order[] */
 
 enum { U_NEAR, U_FAR, U_DSO, U_GAL };
-static int under = -1;                   /* what is under the reticle */
+static int under = -1;                   /* what is under the reticle (or the mouse pointer) */
+static float pick_x, pick_y;              /* where "under" is looked for, full-resolution pixels */
+static uint32_t mouse_t;                  /* when the pointer last moved */
 static int under_kind;
 static dso_t under_d;
 
@@ -47,7 +52,7 @@ static dso_t under_d;
  * stars. Rebuilt a slice per frame into a second list when the camera moves. */
 #define FAR_R    8
 #define FAR_N    (2 * FAR_R + 1)
-#define FAR_MAX  1200
+#define FAR_MAX  4000
 #define FAR_LUM  1.0f
 #define FAR_PER  24                      /* the first stars of each sector only */
 static cstar_t *far_live, *far_build;
@@ -64,7 +69,7 @@ static int32_t dcx, dcz;
 /* pin-points along the Milky Way, found while the last frame is still being
  * sent to the screen and drawn once it has gone */
 typedef struct { int16_t x, y; uint16_t col; } grain_t;
-#define GRAIN_MAX 3800
+#define GRAIN_MAX 15000
 static grain_t *grain;
 static int ngrain;
 static haze_t mw_haze;
@@ -235,10 +240,10 @@ void space_enter(void) {
     if (!vrate[0]) for (int i = 0; i < 32; i++) vrate[i] = 1.0f / (0.15f * powf(1.15f, (float)i));
     cache = (cstar_t *)arena;
     haze_mem = (uint16_t *)(arena + CACHE_MAX * sizeof(cstar_t));
-    far_live = (cstar_t *)((uint8_t *)haze_mem + HAZE_W * HAZE_W * 3 * 2);
+    far_live = (cstar_t *)((uint8_t *)haze_mem + HAZE_WMAX * HAZE_H * 3 * 2);
     far_build = far_live + FAR_MAX;
     grain = (grain_t *)(far_build + FAR_MAX);
-    _Static_assert(CACHE_MAX * sizeof(cstar_t) + HAZE_W * HAZE_W * 6 + 2 * FAR_MAX * sizeof(cstar_t) +
+    _Static_assert(CACHE_MAX * sizeof(cstar_t) + HAZE_WMAX * HAZE_H * 6 + 2 * FAR_MAX * sizeof(cstar_t) +
                    GRAIN_MAX * sizeof(grain_t) <= ARENA_BYTES, "free flight does not fit the arena");
     reset_lists();
 }
@@ -422,6 +427,10 @@ static void speed_mul(double f) {
 
 void space_key(int k) {
     switch (k) {
+    case K_CLICK:                                  /* target what is under the pointer */
+        if (under >= 0) { A.has_target = 0; lock_under(); }
+        else if (A.has_target) { A.has_target = 0; A.autopilot = 0; }
+        break;
     case K_ENTER:
         if (!A.has_target) lock_under();
         if (A.has_target) {
@@ -496,6 +505,22 @@ static void update(float dt) {
     if (plat_held(K_RIGHT)) { yaw(turn * dpad(K_RIGHT)); manual = 1; }
     if (plat_held(K_UP))    { pitch(turn * dpad(K_UP)); manual = 1; }
     if (plat_held(K_DOWN))  { pitch(-turn * dpad(K_DOWN)); manual = 1; }
+    {   /* mouse: hold the right button to look around, the wheel sets the speed */
+        int mx, my, dx, dy, b = plat_mouse(&mx, &my);
+        plat_mouse_delta(&dx, &dy);
+        if (b & 2) {
+            plat_mouse_look(1);
+            if (dx || dy) { yaw(dx * 0.0025f * 70.0f / S.fov); pitch(-dy * 0.0025f * 70.0f / S.fov); manual = 1; }
+        } else {
+            plat_mouse_look(0);
+            if (dx || dy) mouse_t = plat_ms();
+        }
+        /* the pointer picks what is under it while it is being used; otherwise the reticle does */
+        if (!(b & 2) && mouse_t && plat_ms() - mouse_t < 4000) { pick_x = (float)mx; pick_y = (float)my; }
+        else { pick_x = scr_w * 0.5f; pick_y = scr_h * 0.5f; }
+        int w = plat_wheel();
+        if (w) speed_mul(pow(2.0, w));
+    }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
     if (dt > 0 && plat_held('=')) {
@@ -552,16 +577,18 @@ static inline int project(float x, float y, float z, float *sx, float *sy, float
     float cy = x * A.cam.up[0] + y * A.cam.up[1] + z * A.cam.up[2];
     float cz = x * A.cam.fw[0] + y * A.cam.fw[1] + z * A.cam.fw[2];
     if (cz <= 0) return 0;
-    *sx = 160 + FOCAL * cx / cz;
-    *sy = 160 - FOCAL * cy / cz;
+    *sx = scr_w * 0.5f + FOCAL * cx / cz;       /* always full-resolution pixels */
+    *sy = scr_h * 0.5f - FOCAL * cy / cz;
     *depth = cz;
     return 1;
 }
 
 /* Accumulate the Milky Way into the haze buffer. Touches no framebuffer. */
 HOT static void build_milky_way(void) {
-    haze_init(&mw_haze, haze_mem, HAZE_W, HAZE_W);
-    const float k = (float)HAZE_W / SCR_W;
+    hz_w = (HAZE_H * scr_w + scr_h / 2) / scr_h;
+    if (hz_w > HAZE_WMAX) hz_w = HAZE_WMAX;
+    haze_init(&mw_haze, haze_mem, hz_w, HAZE_H);
+    const float k = (float)HAZE_H / scr_h;
     float qx = (float)A.cam.px, qy = (float)A.cam.py, qz = (float)A.cam.pz;   /* float is plenty here */
     const float *R = A.cam.rt, *U = A.cam.up, *F = A.cam.fw;
     const float fo = FOCAL;
@@ -573,8 +600,8 @@ HOT static void build_milky_way(void) {
         float cz = x * F[0] + y * F[1] + z * F[2];
         if (cz <= 0) continue;
         float inv = fo / cz;
-        float sx = 160 + (x * R[0] + y * R[1] + z * R[2]) * inv;
-        float sy = 160 - (x * U[0] + y * U[1] + z * U[2]) * inv;
+        float sx = scr_w * 0.5f + (x * R[0] + y * R[1] + z * R[2]) * inv;
+        float sy = scr_h * 0.5f - (x * U[0] + y * U[1] + z * U[2]) * inv;
         if (sx < 0 || sx >= SCR_W || sy < 0 || sy >= SCR_H) continue;
         float d2 = x * x + y * y + z * z;
         float w = 4.0e7f / (d2 + 1.0e8f);           /* softened inverse square */
@@ -595,7 +622,7 @@ HOT static void build_milky_way(void) {
 
 /* a soft blob into the haze: centre (x,y) and radius in screen pixels */
 static void haze_blob(float sx, float sy, float rad, float v, int r, int g, int b) {
-    const float k = (float)HAZE_W / SCR_W;
+    const float k = (float)HAZE_H / scr_h;
     float hr = rad * k;
     if (hr < 0.8f) {                                  /* smaller than a cell: its light in one point */
         float a = hr * hr * 1.6f + 0.02f;
@@ -632,15 +659,15 @@ static void build_nebulae(void) {
         }
     }
     {   /* other superclusters: faint glowing clouds; their places are worked out once per supercluster */
-        static int16_t nc[124][3];                   /* offsets from ours, in 10,000 ly */
-        static uint8_t nhue[124];
+        static int16_t nc[342][3];                   /* offsets from ours, in 10,000 ly */
+        static uint8_t nhue[342];
         static uint32_t nkey = 0;
         if (nkey != sc_seed + 1) {
             nkey = sc_seed + 1;
             double c0[3], c[3];
             sc_center(sc_x, sc_y, sc_z, c0);
             int n = 0;
-            for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++) {
+            for (int x = -3; x <= 3; x++) for (int y = -3; y <= 3; y++) for (int z = -3; z <= 3; z++) {
                 if (!x && !y && !z) continue;
                 if (!sc_exists(sc_x + x, sc_y + y, sc_z + z)) { nc[n][0] = INT16_MIN; nhue[n++] = 0; continue; }
                 sc_center(sc_x + x, sc_y + y, sc_z + z, c);
@@ -649,7 +676,7 @@ static void build_nebulae(void) {
             }
         }
         const float k = 1e4f / (float)GAL_UNIT;
-        for (int i = 0; i < 124; i++) {
+        for (int i = 0; i < 342; i++) {
             if (nc[i][0] == INT16_MIN) continue;            /* a void */
             float sx, sy, dep;
             if (!project((nc[i][0] * k - gbase[0]) * (float)GAL_UNIT, (nc[i][1] * k - gbase[1]) * (float)GAL_UNIT,
@@ -747,13 +774,13 @@ HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float 
             }
             draw_point(sx, sy, lg, d2, c->r, c->g, c->b);
         }
-        float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
+        float ex = sx - pick_x, ey = sy - pick_y, e = ex * ex + ey * ey;
         if (e < best_e) { best_e = e; under = i; under_kind = far ? U_FAR : U_NEAR; }
     }
 }
 
 static void draw_stars(void) {
-    best_e = 22 * 22;
+    best_e = 22.0f * 22.0f * ui_s * ui_s;
     under = -1;
     boff = 6.6f + S.bright * 0.1f;                    /* quarter magnitudes */
     now_s = plat_ms() * 0.001f;
@@ -798,7 +825,7 @@ static void draw_dso(const dso_t *d) {
             draw_point(sx, sy, log10f(d->lum), d2, d->r, d->g, d->b);
     }
     if (!project(x, y, z, &sx, &sy, &dep)) return;
-    float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
+    float ex = sx - pick_x, ey = sy - pick_y, e = ex * ex + ey * ey;
     if (e < best_e && d2 > d->radius * d->radius) { best_e = e; under = 0; under_kind = U_DSO; under_d = *d; }
 }
 
@@ -813,13 +840,13 @@ static void draw_deep_sky(void) {
         gal_relf(i, rp);
         float sx, sy, dep;
         if (!project(rp[0], rp[1], rp[2], &sx, &sy, &dep)) continue;
-        float ex = sx - 160, ey = sy - 160, e = ex * ex + ey * ey;
+        float ex = sx - pick_x, ey = sy - pick_y, e = ex * ex + ey * ey;
         if (e < best_e) { best_e = e; under = i; under_kind = U_GAL; }
     }
 }
 
-static void draw_bracket(float sx, float sy, uint16_t col) {
-    int x = (int)sx, y = (int)sy, s = 7, l = 3;
+static void draw_bracket(float sx, float sy, uint16_t col) {   /* sx, sy in full-resolution pixels */
+    int x = (int)(sx / ui_s), y = (int)(sy / ui_s), s = 7, l = 3;
     gfx_line(x - s, y - s, x - s + l, y - s, col); gfx_line(x - s, y - s, x - s, y - s + l, col);
     gfx_line(x + s, y - s, x + s - l, y - s, col); gfx_line(x + s, y - s, x + s, y - s + l, col);
     gfx_line(x - s, y + s, x - s + l, y + s, col); gfx_line(x - s, y + s, x - s, y + s - l, col);
@@ -895,8 +922,8 @@ static void draw_hud(void) {
     gfx_textf(SCR_W - 3 - FONT_W * (int)(strlen(buf) + 5), 2, C_DIM, "core %s", buf);
 
     /* reticle */
-    gfx_line(152, 160, 156, 160, C_DIM); gfx_line(164, 160, 168, 160, C_DIM);
-    gfx_line(160, 152, 160, 156, C_DIM); gfx_line(160, 164, 160, 168, C_DIM);
+    gfx_line(CX - 8, CY, CX - 4, CY, C_DIM); gfx_line(CX + 4, CY, CX + 8, CY, C_DIM);
+    gfx_line(CX, CY - 8, CX, CY - 4, C_DIM); gfx_line(CX, CY + 4, CX, CY + 8, C_DIM);
 
     int ustar = under >= 0 && (under_kind == U_NEAR || under_kind == U_FAR);
     if (!A.has_target && under >= 0) {
@@ -995,6 +1022,7 @@ void space_frame(void) {
     far_update(nfar < 0);
     dso_update();
     PROF_MARK(PF_GEN);
+    gfx_full();                                    /* the sky at full resolution */
     build_milky_way();
     build_nebulae();
     haze_blur(&mw_haze, 2);
@@ -1007,6 +1035,7 @@ void space_frame(void) {
     draw_stars();
     draw_deep_sky();
     PROF_MARK(PF_STARS);
+    gfx_uimode();                                  /* the HUD in UI space */
     draw_hud();
     if (A.help) hud_help(HELP);
     PROF_MARK(PF_HUD);

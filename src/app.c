@@ -72,8 +72,8 @@ static int set_on, set_sel;
 static uint32_t set_seed0;
 static int set_ngal0;
 #define NSET 12
-static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048 };
-#define NSTEPS 11
+static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 };
+#define NSTEPS 13
 
 static void settings_key(int k) {
     int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -114,7 +114,7 @@ static void settings_key(int k) {
             if (g < ngal) galaxy_enter(g);
             else { universe_jump(0); app_set_view(V_SPACE); }
         }
-        if (!settings_save()) toast("No SD card: settings not saved");
+        if (!settings_save()) toast("Could not save settings");
     }
 }
 
@@ -192,7 +192,9 @@ void app_frame(void) {
     int over_now = set_on || input_active() || toast_on() || A.perf;
     A.overlay = over_now || over_last;
     over_last = over_now;
+    if (A.view != V_SPACE || set_on || input_active()) plat_mouse_look(0);   /* free the pointer */
     uint32_t tv = plat_us();
+    gfx_uimode();
     switch (A.view) {
     case V_SPACE: space_frame(); break;
     case V_SYSTEM: system_frame(); break;
@@ -200,6 +202,7 @@ void app_frame(void) {
     case V_MAP: map_frame(); break;
     case V_JOURNAL: journal_frame(); break;
     }
+    gfx_uimode();                                    /* overlays are in UI space */
     if (A.view != V_SPACE) prof_acc[PF_VIEW] += plat_us() - tv;
     if (A.perf) {
         /* averaged stage times; "wait" is idle time while the panel receives a frame */
@@ -219,7 +222,7 @@ void app_frame(void) {
         for (int i = 0; i < PF__N; i++)
             gfx_textf(SCR_W - 115, 30 + 12 * i, i == PF_WAIT || i == PF_CHASE || i == PF_KBD ? C_DIM : C_TEXT,
                       "%-9s%5.1f", NAME[i], ms[i]);
-        gfx_textf(SCR_W - 115, 30 + 12 * PF__N, C_DIM, "%d MHz", (int)plat_mhz());
+        gfx_textf(SCR_W - 115, 30 + 12 * PF__N, C_DIM, "%dx%d", scr_w, scr_h);
     }
     (void)t0;
     if (set_on) settings_draw();

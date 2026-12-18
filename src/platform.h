@@ -1,4 +1,4 @@
-/* What PicoSpace needs from the hardware (PicoCalc or the desktop harness). */
+/* What PicoSpace needs from the host program (platform/desktop: Windows or Linux, SDL2). */
 #pragma once
 #include <stdint.h>
 
@@ -9,8 +9,16 @@
 #define HOT
 #endif
 
-#define SCR_W 320
-#define SCR_H 320
+/* The window can be any size. Drawing is in one of two spaces:
+ *  - full resolution (gfx_ui = 0): stars, glow, globes;
+ *  - UI space (gfx_ui = 1, the default): panels, text and maps, laid out as on
+ *    the PicoCalc and scaled up by ui_s so they stay readable.
+ * SCR_W / SCR_H / CX / CY give the size of whichever space is active. */
+extern int scr_w, scr_h, ui_s, gfx_ui;
+#define SCR_W (gfx_ui ? scr_w / ui_s : scr_w)
+#define SCR_H (gfx_ui ? scr_h / ui_s : scr_h)
+#define CX (SCR_W / 2)
+#define CY (SCR_H / 2)
 
 /* key codes follow the PicoCalc keyboard firmware; letters are lower case */
 #define K_BS     0x08
@@ -25,19 +33,28 @@
 #define K_F1     0x81
 #define K_F5     0x85
 #define K_F10    0x90
+#define K_F11    0x91      /* fullscreen (handled by the host) */
+#define K_CLICK  0xC0      /* left mouse button pressed */
+#define K_RCLICK 0xC1      /* right mouse button pressed */
+
+/* Mouse, in full-resolution pixels. */
+int  plat_mouse(int *x, int *y);         /* button mask: 1 left, 2 right, 4 middle */
+void plat_mouse_delta(int *dx, int *dy); /* motion since the last call */
+int  plat_wheel(void);                   /* wheel steps since the last call, + is away from you */
+void plat_mouse_look(int on);            /* hide and lock the pointer for mouse look */
 
 uint32_t plat_ms(void);
 int      plat_key(void);                 /* next key press, -1 when none */
 int      plat_held(int key);             /* 1 while the key is held down */
 uint32_t plat_us(void);                  /* microseconds, for timing */
-void     plat_present(const uint16_t *fb);  /* start sending a full 320x320 RGB565 frame */
+void     plat_present(const uint16_t *fb);  /* show a full scr_w x scr_h RGB565 frame */
 void     plat_wait(void);                /* block until the last frame has been sent;
                                             call before writing to the framebuffer */
 void     plat_wait_rows(int y);          /* block until rows 0..y have been sent */
 int      plat_battery(void);              /* percent, -1 unknown */
 int      plat_mhz(void);                 /* CPU clock, MHz */
 
-/* SD card: files live in the PicoSpace folder at the card's root.
+/* Saved files live in the data folder beside the program.
  * mode 0 read, 1 write (truncate), 2 append. */
 int   plat_fs_ready(void);
 void *plat_fopen(const char *name, int mode);

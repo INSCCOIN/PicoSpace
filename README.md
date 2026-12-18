@@ -1,11 +1,16 @@
 # PicoSpace
 
-A procedural universe explorer for the ClockworkPi **PicoCalc** (Raspberry Pi Pico 2 / Pico 2 W, RP2350).
+A procedural universe explorer for **Windows** (and Linux): the X86 edition of PicoSpace, which
+started on the ClockworkPi PicoCalc. This branch drops the PicoCalc's 320×320 screen, SD card and
+memory limits: it runs in a window of any size or fullscreen, with mouse controls and more detail.
 
 Fly freely through a spiral galaxy of billions of stars, and on to other galaxies. Every star,
 planet, cluster, nebula and orbit is generated on the fly from a single seed, using real
 astrophysics. The same seed always gives the same universe. Your bookmarks, the names you give to
-stars and planets, and your discovery log are kept on the SD card.
+stars and planets, and your discovery log are saved in a `data` folder beside the program.
+
+**Download:** [`dist/PicoSpace.exe`](dist/PicoSpace.exe) is a single 64-bit Windows program (SDL2
+is built in). Put it in a folder of its own and run it.
 
 | Free flight | Close-up | Superclusters |
 |---|---|---|
@@ -25,7 +30,7 @@ More screenshots of every view are in **[Demo.md](Demo.md)**.
   the dense core.
 
 **Universe**
-- A universe seed places 48 galaxies (up to 2048 in the F10 settings) at random through a cube about
+- A universe seed places 48 galaxies (up to 4096 in the F10 settings) at random through a cube about
   19 million light-years across. Each sits in its own 1.15 Mly cell of a shuffled grid, so they are
   spread evenly with no clumping, and no two are closer than about 230,000 ly. Each galaxy has its
   own seed, so its own arms, names and stars.
@@ -34,7 +39,7 @@ More screenshots of every view are in **[Demo.md](Demo.md)**.
   galaxies; the one you start in is the original universe. Only the supercluster you are in is
   held in memory, so there is no limit on how many there are.
 - Galaxies and superclusters get names made from their seeds (nothing stored), and you can rename
-  any of them (N). Your names are saved on the SD card.
+  any of them (N). Your names are saved in the data folder.
 - Other superclusters are faint glowing clouds in the sky; fly far enough (up to 20 million ly/s)
   and you cross into the next one. On the map, zoom out past about 40 Mly to see them.
 - Other galaxies are faint smudges in the sky. Target one and the autopilot crosses to it; at about
@@ -87,12 +92,12 @@ Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md)
 | Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · N: name · B: bookmark · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
 | Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump (on a supercluster: go there) · N: name the galaxy or supercluster · ESC: back |
-| Everywhere | F5: screenshot · F10: settings · H: help · P: frame timing |
+| Mouse | Flight: right-drag looks, wheel sets speed, click targets · Map: drag pans, wheel zooms, right-drag turns, double-click jumps · System: click selects, double-click opens, wheel zooms |
+| Everywhere | F5: screenshot · F10: settings · F11: fullscreen · H: help · P: frame timing |
 
-## SD card
+## Saved files
 
-PicoSpace keeps its files in a `PicoSpace` folder at the root of the SD card (FAT32), created on
-first use:
+PicoSpace keeps its files in a `data` folder beside the program, created on first use:
 
 | File | Contents |
 |---|---|
@@ -100,64 +105,53 @@ first use:
 | `bookmarks.txt` | One bookmark a line: `S x y z` (supercluster), universe seed, galaxy, position, name |
 | `names.txt` | Your names for stars, planets, galaxies and superclusters |
 | `log.txt` | Every system you have entered, with its star, planets and any life found (lines from outside the home supercluster start with `S x y z`) |
-| `shot_NNN.bmp` | F5 screenshots, 320×320 24-bit BMP |
+| `shot_NNN.bmp` | F5 screenshots, at the window's resolution, 24-bit BMP |
 
-All are plain text and can be edited on a computer. Without a card PicoSpace runs as before and
-says when something could not be saved.
+All are plain text and can be edited. The files use the same format as the PicoCalc edition, so a
+PicoCalc's `PicoSpace` folder can be copied in as `data`.
 
-## Building for the PicoCalc
+## Display and detail
+
+- The window can be any size or shape; F11 switches to fullscreen. Stars, the Milky Way glow and
+  planet globes are drawn at full resolution. Text, panels and maps are laid out as on the PicoCalc
+  and scaled with the window height so they stay readable.
+- Compared with the PicoCalc: four times the galaxy sample points and a finer glow, up to 4096
+  galaxies per supercluster, larger star caches, 512×256 planet textures, and more neighbouring
+  superclusters drawn in the sky.
+
+## Building
+
+**Windows .exe** (cross-compiled from Linux with MinGW-w64; SDL2 is linked in statically):
 
 ```bash
-git clone https://github.com/raspberrypi/pico-sdk --branch 2.1.1 --depth 1
-mkdir build && cd build
-cmake .. -DPICO_SDK_PATH=/path/to/pico-sdk        # PICO_BOARD defaults to pico2_w
-make -j
+sudo apt install gcc-mingw-w64-x86-64
+curl -LO https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-devel-2.30.9-mingw.tar.gz
+tar xzf SDL2-devel-2.30.9-mingw.tar.gz
+cd platform/desktop
+make windows SDL2_MINGW=../../SDL2-2.30.9/x86_64-w64-mingw32
 ```
 
-Hold BOOTSEL while plugging the Pico in, then copy `build/picospace.uf2` (or the prebuilt
-`dist/picospace.uf2`) onto the drive that appears.
+On Windows itself the same `make windows` works from an MSYS2 MinGW64 shell.
 
-The firmware runs the CPU at 300 MHz (1.30 V) with the peripheral clock at 150 MHz, so the LCD's SPI bus
-runs at 37.5 MHz. Frames go to the LCD by
-DMA. While a frame is being sent, the next one is already being prepared: movement, star generation
-and the Milky Way glow are computed, and the glow is redrawn into rows the DMA has already sent. Close-ups redraw
-only the turning globe. Press **P** in any view to show frame and work times. The LCD and keyboard code follows PicoMarket and
-CalcIDE.
-
-### Memory budget (RP2350, 520 KB SRAM)
-
-| Use | Size |
-|---|---|
-| Framebuffer, 320×320 RGB565 | 200 KB |
-| Galaxy sample points | 78 KB |
-| Shared arena: star caches, Milky Way glow, planet texture and lookup tables | 164 KB |
-| Deep-sky lists, galaxies (2048 max, 6 bytes each), bookmarks, names, discovery log, FatFs | ~36 KB |
-| Heap left | ~7.6 KB |
-
-## Desktop build
-
-The desktop build runs the same code in an SDL2 window at 2× scale.
+**Linux** (needs the SDL2 development package):
 
 ```bash
 cd platform/desktop && make
 ./picospace --seed 1
 ```
 
-For scripted screenshots:
+Options: `--size W H` sets the window size, `--seed N` the universe, `--nodata` runs without saving.
+For scripted screenshots (headless):
 
 ```bash
-./picospace --script "wait:500 key:tab key:enter wait:9000 shot:system.png"
+./picospace --size 1280 720 --script "wait:500 key:tab key:enter wait:9000 shot:system.png"
 ```
 
-`--bench` times each view (desktop microseconds, useful for comparing changes).
-
-The desktop's SD card is the folder `sdcard/PicoSpace/` under the current directory (`--nosd` runs
-without one). `--pos X Y Z` starts at a position in ly; `--near TYPE DIST` starts in front of the
-nearest deep-sky object of a type (0 open cluster, 1 globular, 2 emission nebula, 3 planetary
-nebula), DIST of its radii away.
-
-To start inside a given system, use `--goto SX SY SZ IDX`. `--stats` prints the coordinates of some
-interesting systems.
+Script steps: `wait:MS`, `key:NAME`, `hold:NAME:MS`, `mouse:X,Y`, `key:click`, `drag:DX,DY`,
+`wheel:N`, `shot:FILE.png`. `--bench` times each view. `--pos X Y Z` starts at a position in ly;
+`--near TYPE DIST` starts in front of the nearest deep-sky object of a type (0 open cluster,
+1 globular, 2 emission nebula, 3 planetary nebula), DIST of its radii away. `--goto SX SY SZ IDX`
+starts inside a given system; `--stats` prints the coordinates of some interesting systems.
 
 ## Licence
 

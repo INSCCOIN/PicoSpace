@@ -7,4 +7,15 @@ picospace: $(SRC) $(wildcard ../../src/*.h)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -o $@ $(SRC) $(SDL_LIBS) -lm
 
 clean:
-	rm -f picospace
+	rm -f picospace PicoSpace.exe
+
+# Windows .exe, cross-compiled with MinGW-w64 and SDL2 linked in statically:
+#   make windows SDL2_MINGW=/path/to/SDL2-2.30.x/x86_64-w64-mingw32
+SDL2_MINGW ?= sdl2-mingw
+WINCC ?= x86_64-w64-mingw32-gcc
+windows: PicoSpace.exe
+PicoSpace.exe: $(SRC) $(wildcard ../../src/*.h)
+	$(WINCC) -O2 -std=c11 -Wall -Wno-unused-parameter -I$(SDL2_MINGW)/include/SDL2 -Dmain=SDL_main \
+	  -o $@ $(SRC) -L$(SDL2_MINGW)/lib -Wl,-Bstatic -lmingw32 -lSDL2main -lSDL2 -Wl,-Bdynamic \
+	  -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -lgdi32 -luser32 -lshell32 -lcfgmgr32 -luuid \
+	  -mwindows -static-libgcc -lm

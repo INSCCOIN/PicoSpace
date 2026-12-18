@@ -8,7 +8,7 @@
 #include "platform.h"
 #include "rng.h"
 
-#define MAP_HZ 160
+#define MAP_HZ 320
 #define ZMIN (320.0f / 1.6e9f)            /* out across many superclusters */
 #define ZSC  (300.0f / 40.0e6f)           /* below this, superclusters show */
 #define ZGAL (300.0f / 130000.0f)           /* below this the home galaxy stops brightening */
@@ -43,7 +43,7 @@ static float scu(int x, int y, int z, float *u, float *v) {   /* a supercluster 
     sc_jitter(x, y, z, j);
     mproj((x - bcx) * (float)SC_CELL + j[0] - sfb[0], (y - bcy) * (float)SC_CELL + j[1] - sfb[1],
           (z - bcz) * (float)SC_CELL + j[2] - sfb[2], u, v);
-    *u = 160 + *u * A.mzoom; *v = 160 + *v * A.mzoom;
+    *u = CX + *u * A.mzoom; *v = CY + *v * A.mzoom;
     return 9.0e6f * A.mzoom;
 }
 static void sc_color(int x, int y, int z, float *r, float *g, float *b) {
@@ -70,7 +70,26 @@ static int map_gal_at(double x, double z) {
     return -1;
 }
 
+/* move the map by a screen offset in UI pixels */
+static void map_pan(float du, float dv) {
+    float pu = du / A.mzoom, pv = dv / (A.mzoom * (tc > 0.2f ? tc : 0.2f));
+    A.mx += pu * mc + pv * ms;
+    A.mz += -pu * ms + pv * mc;
+}
+static uint32_t click_t;
+static int click_x, click_y, dragged;
+
 void map_key(int k) {
+    if (k == K_CLICK) {                        /* click: centre there; double-click: go there */
+        int x, y;
+        plat_mouse(&x, &y);
+        uint32_t now = plat_ms();
+        if (now - click_t < 400 && abs(x - click_x) < 6 && abs(y - click_y) < 6) { click_t = 0; k = K_ENTER; }
+        else {
+            click_t = now; click_x = x; click_y = y; dragged = 0;
+            return;                            /* the centring waits for the release (it may be a drag) */
+        }
+    }
     switch (k) {
     case '=': case 'z': A.mzoom *= 1.4f; break;
     case '-': case 'x': A.mzoom /= 1.4f; break;
@@ -139,6 +158,25 @@ void map_frame(void) {
     if (plat_held('x') || plat_held('-')) A.mzoom /= powf(2.5f, A.dt);
     if (A.mzoom < ZMIN) A.mzoom = ZMIN;
     if (A.mzoom > ZMAX) A.mzoom = ZMAX;
+    {   /* mouse: wheel zooms, left-drag pans, right-drag turns and tilts */
+        int x, y, dx, dy, b = plat_mouse(&x, &y);
+        plat_mouse_delta(&dx, &dy);
+        int w = plat_wheel();
+        if (w) A.mzoom *= powf(1.25f, (float)w);
+        static int was_down;
+        if (b & 1) {
+            if (dx || dy) { map_pan(-(float)dx / ui_s, -(float)dy / ui_s); if (abs(x - click_x) + abs(y - click_y) > 5) dragged = 1; }
+        } else if (was_down && !dragged && click_t) {
+            /* a plain click: bring that point to the centre */
+            mc = cosf(A.myaw); ms = sinf(A.myaw); tc = cosf(A.mtilt); ts = sinf(A.mtilt);
+            map_pan((float)click_x / ui_s - CX, (float)click_y / ui_s - CY);
+        }
+        was_down = b & 1;
+        if (b & 2) {
+            A.myaw += dx * 0.006f;
+            A.mtilt -= dy * 0.006f;
+        }
+    }
     if (plat_held('q')) A.myaw -= 1.2f * A.dt;
     if (plat_held('e')) A.myaw += 1.2f * A.dt;
     if (plat_held('w')) A.mtilt += 1.0f * A.dt;
@@ -153,26 +191,27 @@ void map_frame(void) {
     A.mz += -pu * ms + pv * mc;
 
     haze_t hz;
-    haze_init(&hz, arena, MAP_HZ, MAP_HZ);
-    gx = (int16_t *)(arena + MAP_HZ * MAP_HZ * 6);
+    int mhw = (MAP_HZ * SCR_W + SCR_H / 2) / SCR_H;  /* haze cells across; MAP_HZ down */
+    haze_init(&hz, arena, mhw, MAP_HZ);
+    gx = (int16_t *)(arena + MAP_HZ * 4 * MAP_HZ * 6);
     gy = gx + NGAL_MAX;
     int16_t *lx = gy + NGAL_MAX, *ly = lx + NLAB, *lw = ly + NLAB;
     uint16_t *ord = (uint16_t *)(lw + NLAB);
-    _Static_assert(MAP_HZ * MAP_HZ * 6 + NGAL_MAX * 4 + NLAB * 6 + NCAND * 2 <= ARENA_BYTES, "map does not fit the arena");
-    float zk = A.mzoom * (float)MAP_HZ / SCR_W;
+    _Static_assert(MAP_HZ * 4 * MAP_HZ * 6 + NGAL_MAX * 4 + NLAB * 6 + NCAND * 2 <= ARENA_BYTES, "map does not fit the arena");
+    float zk = A.mzoom * (float)MAP_HZ / SCR_H;
     float w = 1.2f * powf((A.mzoom > ZGAL ? A.mzoom : ZGAL) / ZGAL, 0.9f);
     float qx = (float)A.mx, qz = (float)A.mz;
     for (int i = 0; i < NBG; i++) {
         float u, v;
         mproj(bg_pts[i].x * 2.0f - qx, bg_pts[i].y * 2.0f, bg_pts[i].z * 2.0f - qz, &u, &v);
-        float hx = u * zk + MAP_HZ / 2, hy = v * zk + MAP_HZ / 2;
-        if (hx < -1 || hy < -1 || hx > MAP_HZ + 1 || hy > MAP_HZ + 1) continue;
+        float hx = u * zk + mhw / 2, hy = v * zk + MAP_HZ / 2;
+        if (hx < -1 || hy < -1 || hx > mhw + 1 || hy > MAP_HZ + 1) continue;
         uint16_t c = bg_pts[i].col;
         haze_add1(&hz, (int)hx, (int)hy, (int)(((c >> 8) & 0xF8) * w), (int)(((c >> 3) & 0xFC) * w),
                   (int)(((c << 3) & 0xF8) * w));
     }
     /* where every galaxy falls on screen; the big ones glow in the haze */
-    float hk = (float)MAP_HZ / SCR_W;
+    float hk = (float)MAP_HZ / SCR_H;
     float gpr = 50000.0f * A.mzoom;                  /* a disc's radius in pixels */
     hover = -1;
     float hd = 1e9f;
@@ -181,14 +220,14 @@ void map_frame(void) {
     for (int i = 0; i < ngal; i++) {
         float u, v;
         mproj((gals[i].x - b0) * gu, (gals[i].y - b1) * gu, (gals[i].z - b2) * gu, &u, &v);
-        float fx = 160 + u * A.mzoom, fy = 160 + v * A.mzoom;
+        float fx = CX + u * A.mzoom, fy = CY + v * A.mzoom;
         gx[i] = (int16_t)(fx < -9999 ? -9999 : fx > 9999 ? 9999 : fx);
         gy[i] = (int16_t)(fy < -9999 ? -9999 : fy > 9999 ? 9999 : fy);
-        float ex = fx - 160, ey = fy - 160, e = ex * ex + ey * ey, pick = gpr > 9 ? gpr : 9;
+        float ex = fx - CX, ey = fy - CY, e = ex * ex + ey * ey, pick = gpr > 9 ? gpr : 9;
         if (e < pick * pick && e < hd && A.mzoom >= ZSC * 0.5f) { hd = e; hover = i; }
         if (i == cur_gal || gpr * hk < 1.2f) continue;
         float hx = fx * hk, hy = fy * hk, rad = gpr * hk;
-        if (hx < -rad - 2 || hy < -rad - 2 || hx > MAP_HZ + rad + 2 || hy > MAP_HZ + rad + 2) continue;
+        if (hx < -rad - 2 || hy < -rad - 2 || hx > mhw + rad + 2 || hy > MAP_HZ + rad + 2) continue;
         uint8_t cr, cg, cb;
         gal_color(i, &cr, &cg, &cb);
         haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, cr * 0.9f, cg * 0.9f, cb * 0.9f);
@@ -207,7 +246,7 @@ void map_frame(void) {
         sc_center(sc_x, sc_y, sc_z, c0);
         double ux = c0[0] + gal_x(cur_gal) + A.mx, uz = c0[2] + gal_z(cur_gal) + A.mz, uy = c0[1] + gal_y(cur_gal);
         int cx = (int)floor(ux / SC_CELL + 0.5), cy = (int)floor(uy / SC_CELL + 0.5), cz = (int)floor(uz / SC_CELL + 0.5);
-        int rr = (int)(170.0f / A.mzoom / SC_CELL) + 1, ry;
+        int rr = (int)((CX > CY ? CX : CY) * 1.06f / A.mzoom / SC_CELL) + 1, ry;
         if (rr > 18) rr = 18;
         ry = rr > 8 ? 1 : rr > 2 ? 2 : rr;
         float best = 1e9f;
@@ -241,13 +280,13 @@ void map_frame(void) {
                         }
                         haze_splat(&hz, u * hk, v * hk, hr * 0.15f * sz + 0.5f, r * 0.8f, g * 0.8f, b * 0.8f);
                     }
-                    float ld = (u - 160) * (u - 160) + (v - 160) * (v - 160);
+                    float ld = (u - CX) * (u - CX) + (v - CY) * (v - CY);
                     if (u > 0 && u < SCR_W - 40 && v > 18 && v < SCR_H - 54 && ld < 130 * 130) {
                         int slot = nscl < NSCL ? nscl++ : -1;
                         if (slot < 0) {                     /* full: replace the farthest if this is nearer */
                             float far = ld;
                             for (int j = 0; j < NSCL; j++) {
-                                float dj = (scl[j][3] - 160) * (scl[j][3] - 160) + (scl[j][4] - 160) * (scl[j][4] - 160);
+                                float dj = (scl[j][3] - CX) * (scl[j][3] - CX) + (scl[j][4] - CY) * (scl[j][4] - CY);
                                 if (dj > far) { far = dj; slot = j; }
                             }
                         }
@@ -256,7 +295,7 @@ void map_frame(void) {
                         L[0] = (int16_t)x; L[1] = (int16_t)y; L[2] = (int16_t)z; L[3] = (int16_t)u; L[4] = (int16_t)v;
                         }
                     }
-                    float ex = u - 160, ey = v - 160, e = ex * ex + ey * ey, pick = rad > 10 ? rad * 0.7f : 10;
+                    float ex = u - CX, ey = v - CY, e = ex * ex + ey * ey, pick = rad > 10 ? rad * 0.7f : 10;
                     if (e < pick * pick && e < best && (A.mzoom < ZSC * 0.5f || x != sc_x || y != sc_y || z != sc_z)) {
                         best = e; hsc = 1; hsx = x; hsy = y; hsz = z; hsu = (int)u; hsv = (int)v;
                     }
@@ -273,7 +312,7 @@ void map_frame(void) {
     if (A.mzoom < ZGAL) {                /* our own galaxy, when its points thin out */
         float u, v;
         mproj((float)-A.mx, 0, (float)-A.mz, &u, &v);
-        haze_add(&hz, (160 + u * A.mzoom) * hk, (160 + v * A.mzoom) * hk, 600, 560, 500);
+        haze_add(&hz, (CX + u * A.mzoom) * hk, (CY + v * A.mzoom) * hk, 600, 560, 500);
     }
     haze_blur(&hz, 1);
     haze_blit(&hz, 1.0f);              /* clears the screen, chasing the DMA of the last frame */
@@ -296,11 +335,11 @@ void map_frame(void) {
             for (int j = 0; j < 120; j++) {       /* a fine dotted circle */
                 float an = j * (6.2831853f / 120), u, v;
                 mproj((float)(-A.mx) + rr * cosf(an), 0, (float)(-A.mz) + rr * sinf(an), &u, &v);
-                gfx_pset(160 + (int)(u * A.mzoom), 160 + (int)(v * A.mzoom), RING);
+                gfx_pset(CX + (int)(u * A.mzoom), CY + (int)(v * A.mzoom), RING);
             }
             float u, v;
             mproj((float)(-A.mx) + rr * 0.7071f, 0, (float)(-A.mz) - rr * 0.7071f, &u, &v);
-            rl_x[k - 1] = 160 + (int)(u * A.mzoom) + 3; rl_y[k - 1] = 160 + (int)(v * A.mzoom) - 6;
+            rl_x[k - 1] = CX + (int)(u * A.mzoom) + 3; rl_y[k - 1] = CY + (int)(v * A.mzoom) - 6;
             rl_d[k - 1] = rr;
         }
         /* small galaxies: a soft dot with a bright core; when tilted, a line down to the plane */
@@ -318,7 +357,7 @@ void map_frame(void) {
     /* you are here, with the direction you face */
     float u, v, fu, fv;
     mproj((float)(A.cam.px - A.mx), (float)A.cam.py, (float)(A.cam.pz - A.mz), &u, &v);
-    int yx = 160 + (int)(u * A.mzoom), yy = 160 + (int)(v * A.mzoom);
+    int yx = CX + (int)(u * A.mzoom), yy = CY + (int)(v * A.mzoom);
     gfx_circle(yx, yy, 4, C_WARN);
     mproj(A.cam.fw[0], A.cam.fw[1], A.cam.fw[2], &fu, &fv);
     float fl = sqrtf(fu * fu + fv * fv);
@@ -329,23 +368,23 @@ void map_frame(void) {
         int n = 0, nl = 0;
         for (int i = 0; i < ngal; i++) {
             if (gx[i] < 0 || gx[i] > SCR_W || gy[i] < 18 || gy[i] > SCR_H - 54) continue;
-            int32_t d = (gx[i] - 160) * (gx[i] - 160) + (gy[i] - 160) * (gy[i] - 160);
+            int32_t d = (gx[i] - CX) * (gx[i] - CX) + (gy[i] - CY) * (gy[i] - CY);
             if (n == NCAND) {                  /* full: keep only nearer ones */
                 int o = ord[n - 1];
-                if ((gx[o] - 160) * (gx[o] - 160) + (gy[o] - 160) * (gy[o] - 160) <= d) continue;
+                if ((gx[o] - CX) * (gx[o] - CX) + (gy[o] - CY) * (gy[o] - CY) <= d) continue;
                 n--;
             }
             int j = n++;
             while (j > 0) {
                 int o = ord[j - 1];
-                int32_t od = (gx[o] - 160) * (gx[o] - 160) + (gy[o] - 160) * (gy[o] - 160);
+                int32_t od = (gx[o] - CX) * (gx[o] - CX) + (gy[o] - CY) * (gy[o] - CY);
                 if (od <= d) break;
                 ord[j] = ord[j - 1]; j--;
             }
             ord[j] = (uint16_t)i;
         }
         /* keep the cursor and you clear */
-        lx[nl] = 146; ly[nl] = 146; lw[nl++] = 28;
+        lx[nl] = CX - 14; ly[nl] = CY - 14; lw[nl++] = 28;
         lx[nl] = yx - 6; ly[nl] = yy - 6; lw[nl++] = 12;
         if (hover >= 0) {                      /* the hovered name, drawn later beside its bracket */
             int hs = 11 + (int)(gpr > 40 ? 40 : gpr);
@@ -381,13 +420,13 @@ void map_frame(void) {
     }
 
     /* cursor, and a bracket on the galaxy under it */
-    gfx_line(150, 160, 156, 160, C_ACCENT); gfx_line(164, 160, 170, 160, C_ACCENT);
-    gfx_line(160, 150, 160, 156, C_ACCENT); gfx_line(160, 164, 160, 170, C_ACCENT);
+    gfx_line(CX - 10, CY, CX - 4, CY, C_ACCENT); gfx_line(CX + 4, CY, CX + 10, CY, C_ACCENT);
+    gfx_line(CX, CY - 10, CX, CY - 4, C_ACCENT); gfx_line(CX, CY + 4, CX, CY + 10, C_ACCENT);
     if (hover >= 0 && far_view && hover != cur_gal && ts > 0.12f) {
         /* how far above or below your galaxy's plane it is: a dotted drop to its foot */
         float u, v;
         mproj((float)(gal_x(hover) - gal_x(cur_gal) - A.mx), 0, (float)(gal_z(hover) - gal_z(cur_gal) - A.mz), &u, &v);
-        int fx = 160 + (int)(u * A.mzoom), fy = 160 + (int)(v * A.mzoom), x0 = (int)gx[hover], y0 = (int)gy[hover];
+        int fx = CX + (int)(u * A.mzoom), fy = CY + (int)(v * A.mzoom), x0 = (int)gx[hover], y0 = (int)gy[hover];
         int n = abs(fy - y0) > abs(fx - x0) ? abs(fy - y0) : abs(fx - x0);
         for (int k = 0; k <= n; k += 3) gfx_pset(x0 + (fx - x0) * k / (n ? n : 1), y0 + (fy - y0) * k / (n ? n : 1), C_DIM);
         gfx_line(fx - 3, fy, fx + 3, fy, C_DIM);
@@ -416,7 +455,7 @@ void map_frame(void) {
         }
         int16_t bx[NSCL + 2], by[NSCL + 2], bw[NSCL + 2];
         int nb = 0;
-        bx[nb] = 146; by[nb] = 146; bw[nb++] = 28;           /* keep the cursor clear */
+        bx[nb] = CX - 14; by[nb] = CY - 14; bw[nb++] = 28;           /* keep the cursor clear */
         for (int k = 0; k < nscl; k++) {
             int16_t *L = scl[k];
             if (hsc && L[0] == hsx && L[1] == hsy && L[2] == hsz) continue;
@@ -481,7 +520,7 @@ void map_frame(void) {
         fmt_dist_ly(buf, sizeof buf, sqrt(A.mx * A.mx + A.mz * A.mz));
         gfx_textf(3, SCR_H - 26, C_DIM, "From core %s", buf);
         fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dz * dz + dy * dy));
-        gfx_textf(164, SCR_H - 26, C_DIM, "From you %s", buf);
+        gfx_textf(CX + 4, SCR_H - 26, C_DIM, "From you %s", buf);
         float dens = (float)galaxy_density(A.mx, 0, A.mz);
         if (dens > 1e-5f) gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", dens);
         else gfx_text(3, SCR_H - 13, "Empty space", C_DIM);

@@ -6,13 +6,23 @@ In every view:
 
 | Key | Action |
 |---|---|
-| F5 | Screenshot, saved as `PicoSpace/shot_NNN.bmp` on the SD card |
-| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies in the universe (48–2048), pulsar flashes (off by default), galaxy names on the map); saved to `PicoSpace/settings.txt` |
+| F5 | Screenshot, saved as `data/shot_NNN.bmp` beside the program |
+| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies per supercluster (48–4096), pulsar flashes (off by default), galaxy names on the map); saved to `data/settings.txt` |
+| F11 | Fullscreen on / off |
+
+The window can be resized to any shape. Text and panels scale with the window height.
 
 Arrow keys are gentle when tapped and speed up over about half a second when held, so small
-corrections (turning, panning the map, zooming a system) are easy on the D-pad.
+corrections (turning, panning the map, zooming a system) are easy.
 
-The PicoCalc's own **<** and **>** keys (screen brightness) are not used by PicoSpace.
+## Mouse
+
+| View | Mouse |
+|---|---|
+| Free flight | Hold the **right button** and move to look around · **wheel** faster / slower · **left click** targets what is under the pointer (then ENTER flies there) |
+| Galaxy map | **Left drag** pans · **wheel** zooms · **right drag** rotates and tilts · **click** centres that point · **double-click** jumps there |
+| Star system | **Click** a star or planet to select it, **double-click** for its close-up · **wheel** zooms · **right drag** rotates and tilts |
+| Journal | **Click** a tab or a row · **double-click** a row to go there |
 
 ## Free flight
 

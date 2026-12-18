@@ -35,7 +35,7 @@ enum { VAR_NONE, VAR_CEPHEID, VAR_RRLYR, VAR_MIRA, VAR_ECLIPSE, VAR_PULSAR, VAR_
 
 /* cheap point used to draw the galaxy from afar */
 typedef struct { int16_t x, y, z; uint16_t col; } gpoint_t;
-#define NBG 10000
+#define NBG 40000                  /* galaxy sample points (10,000 on the PicoCalc) */
 extern gpoint_t bg_pts[NBG];       /* positions in units of 2 ly */
 
 extern uint32_t galaxy_seed;
@@ -64,7 +64,7 @@ extern const char *(*name_hook)(int32_t sx, int32_t sy, int32_t sz, int idx, int
  * Positions are in ly in one frame shared by all galaxies; galaxy 0 sits at
  * the origin. Each galaxy has its own seed and its own local coordinates (the
  * camera's position is always local to the current galaxy). */
-#define NGAL_MAX 2048              /* the most galaxies a universe can have (settings) */
+#define NGAL_MAX 4096              /* the most galaxies a supercluster can hold: every cell of its 16x16x16 grid */
 #define GAL_UNIT 300.0             /* ly per unit of a stored galaxy position */
 typedef struct { int16_t x, y, z; } galaxy_t;   /* 6 bytes, so 2048 fit in RAM */
 static inline double gal_x(int i);

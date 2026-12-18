@@ -1,7 +1,7 @@
 # PicoSpace demo
 
-Screenshots of every part of PicoSpace, taken from the desktop build (the same code as the
-PicoCalc, at its native 320×320). See [README.md](README.md) for what is simulated and
+Screenshots of every part of PicoSpace for Windows, taken at 1280×720 (the window can be any
+size, or fullscreen). See [README.md](README.md) for what is simulated and
 [CONTROLS.md](CONTROLS.md) for the keys.
 
 ## Free flight

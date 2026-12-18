@@ -53,11 +53,14 @@ static void bookmark_done(const char *s) {
     A.cam.px = px; A.cam.py = py; A.cam.pz = pz;
 }
 
+static float bx[24], by[24];                 /* where the star (0) and planets are on screen, UI px */
+static uint32_t sclick_t;
+
 static void proj(const float *p, float *sx, float *sy) {
     float ca = cosf(A.az), sa = sinf(A.az);
     float X = p[0] * ca - p[1] * sa, Y = p[0] * sa + p[1] * ca;
-    *sx = 160 + X * A.zoom;
-    *sy = 150 - (p[2] * cosf(A.el) + Y * sinf(A.el)) * A.zoom;
+    *sx = CX + X * A.zoom;
+    *sy = CY - 10 - (p[2] * cosf(A.el) + Y * sinf(A.el)) * A.zoom;
 }
 
 static void focus_selected(void) {
@@ -78,6 +81,20 @@ void system_key(int k) {
         break;
     case 'f': focus_selected(); break;
     case K_ENTER: app_set_view(V_BODY); break;
+    case K_CLICK: {                                  /* click a body to select it, twice to view it */
+        int x, y, best = -1;
+        float bd = 14.0f * 14.0f;
+        plat_mouse(&x, &y);
+        for (int i = 0; i <= A.sys.n && i < 24; i++) {
+            float ex = bx[i] - (float)x / ui_s, ey = by[i] - (float)y / ui_s;
+            if (ex * ex + ey * ey < bd) { bd = ex * ex + ey * ey; best = i; }
+        }
+        if (best < 0) break;
+        uint32_t now = plat_ms();
+        if (best == A.sel && now - sclick_t < 400) app_set_view(V_BODY);
+        A.sel = best; sclick_t = now;
+        break;
+    }
     case K_ESC:
         space_place_near(&A.star);
         A.has_target = 1;
@@ -180,6 +197,18 @@ static const char *const HELP[] = {
 
 void system_frame(void) {
     float dt = A.dt;
+    {   /* mouse: wheel zooms, right-drag turns and tilts */
+        int dx, dy, b = plat_mouse(NULL, NULL);
+        plat_mouse_delta(&dx, &dy);
+        int w = plat_wheel();
+        if (w) A.zoom *= powf(1.25f, (float)w);
+        if (b & 2) {
+            A.az += dx * 0.006f;
+            A.el -= dy * 0.006f;
+            if (A.el > 1.5707f) A.el = 1.5707f;
+            if (A.el < 0.05f) A.el = 0.05f;
+        }
+    }
     if (plat_held(K_UP)) A.zoom *= powf(2.5f, dt * dpad(K_UP));
     if (plat_held(K_DOWN)) A.zoom /= powf(2.5f, dt * dpad(K_DOWN));
     if (A.zoom < 1e-3f) A.zoom = 1e-3f;
@@ -207,6 +236,7 @@ void system_frame(void) {
     proj(o, &sx, &sy);
     star_glow(sx, sy, A.star.radius, A.star.r, A.star.g, A.star.b, A.star.kind);
     if (A.sel == 0) gfx_circle((int)sx, (int)sy, 9, C_ACCENT);
+    bx[0] = sx; by[0] = sy;
 
     if (A.star.binary) {
         float P = 365.25f * sqrtf(A.star.c_sep * A.star.c_sep * A.star.c_sep / (A.star.mass + A.star.c_mass));
@@ -222,6 +252,7 @@ void system_frame(void) {
         float pos[3];
         planet_pos(p, A.t_days, pos);
         proj(pos, &sx, &sy);
+        if (i + 1 < 24) { bx[i + 1] = sx; by[i + 1] = sy; }
         uint8_t r, g, b;
         planet_color(p, &r, &g, &b);
         int rad = p->radius > 6 ? 3 : p->radius > 2 ? 2 : 1;

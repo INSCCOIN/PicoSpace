@@ -1,5 +1,5 @@
 /* The journal: your bookmarks and the log of systems you have discovered,
- * both kept on the SD card. */
+ * both saved to disk. */
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
@@ -19,6 +19,19 @@ void journal_key(int k) {
     int n = count();
     switch (k) {
     case K_LEFT: case K_RIGHT: case K_TAB: tab = !tab; sel = top = 0; break;
+    case K_CLICK: {                                  /* click a row to select it, twice to go there */
+        static uint32_t t;
+        int x, y;
+        plat_mouse(&x, &y);
+        y /= ui_s;
+        if (y < 18) { if (x / ui_s > 60) { tab = (x / ui_s) > 150; sel = top = 0; } break; }
+        int r = (y - 21) / 14;
+        if (r < 0 || r >= ROWS || top + r >= n) break;
+        uint32_t now = plat_ms();
+        if (top + r == sel && now - t < 400) journal_key(K_ENTER);
+        sel = top + r; t = now;
+        break;
+    }
     case K_UP: if (sel > 0) sel--; break;
     case K_DOWN: if (sel < n - 1) sel++; break;
     case K_ENTER:
@@ -64,7 +77,7 @@ void journal_frame(void) {
     if (!n) {
         gfx_text(12, 40, tab ? "No discoveries yet: visit a star system." : "No bookmarks yet: press B in flight.",
                  C_DIM);
-        if (!plat_fs_ready()) gfx_text(12, 56, "No SD card found: nothing will be kept.", C_WARN);
+        if (!plat_fs_ready()) gfx_text(12, 56, "The data folder cannot be written: nothing will be kept.", C_WARN);
     }
     char b[48];
     for (int r = 0; r < ROWS && top + r < n; r++) {

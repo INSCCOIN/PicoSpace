@@ -10,11 +10,23 @@
 #include "platform.h"
 #include "rng.h"
 
-#define TW 256
-#define TH 128
-#define GR 78                 /* globe radius, px */
-#define GCX 160
-#define GCY 104
+#define TW 512
+#define TH 256
+/* The globe is drawn at full resolution, sized to the space above the data
+ * sheet; the sheet itself is in UI space. */
+static int gr = 78, gcx = 160, gcy = 104, sheet_y = 196, lay_w, lay_h;
+#define GR gr                 /* globe radius, px */
+#define GCX gcx
+#define GCY gcy
+#define BK (gr / 78.0f)       /* scale of the fixed-size extras */
+static void body_layout(void) {
+    int uw = scr_w / ui_s, uh = scr_h / ui_s;
+    sheet_y = uh - 124;                                /* UI units */
+    int r = 64 * sheet_y / 196;
+    if (r > uw / 2 - 10) r = uw / 2 - 10;
+    gr = r * ui_s; gcx = scr_w / 2; gcy = (sheet_y * 104 / 196) * ui_s;
+    lay_w = scr_w; lay_h = scr_h;
+}
 
 typedef struct __attribute__((packed)) { uint16_t u; uint8_t v, shade, rim; } tpix_t;
 
@@ -269,12 +281,13 @@ static void setup(void) {
 }
 
 void body_enter(void) {
+    body_layout();
     rot = 0;
     spin_rate = 1.0f;
     body_dirty = 1;
     plat_wait();
     gfx_clear(C_BLACK);
-    gfx_text(110, 154, "Rendering surface...", C_DIM);
+    gfx_text(CX - 60, CY - 6, "Rendering surface...", C_DIM);
     plat_present(fb);
     setup();
 }
@@ -322,7 +335,7 @@ HOT static void draw_globe(void) {
         for (int x = -GR; x <= GR; x++) {
             if (x * x + y * y > GR * GR) continue;
             tpix_t *t = &tab[i++];
-            uint16_t c = tex[t->v * TW + (((uint16_t)(t->u + ro)) >> 8)];
+            uint16_t c = tex[t->v * TW + (((uint16_t)(t->u + ro)) >> 7)];   /* TW 512 */
             int r = (c >> 8) & 0xF8, g = (c >> 3) & 0xFC, b = (c << 3) & 0xF8;
             int s = t->shade + amb;
             if (s > 255) s = 255;
@@ -350,31 +363,31 @@ static void draw_black_hole(void) {
     for (int pass = 0; pass < 2; pass++) {
         for (float s = 1.25f; s < 2.6f; s += 0.012f) {
             float heat = clampf(1.6f - s * 0.55f, 0.15f, 1.0f);
-            int steps = (int)(6.2831853f * s * 30);
+            int steps = (int)(6.2831853f * s * 30 * BK);
             for (int i = 0; i < steps; i++) {
                 float a = i * 6.2831853f / steps, bx = cosf(a) * s, bz = sinf(a) * s;
                 float ny = -bz * st, nz = bz * ct;
                 if ((nz >= 0) != pass) continue;
-                int px = GCX + (int)(bx * 30), py = GCY - (int)(ny * 30);
+                int px = GCX + (int)(bx * 30 * BK), py = GCY - (int)(ny * 30 * BK);
                 float dop = 0.6f + 0.4f * cosf(a);               /* Doppler beaming */
                 float k = heat * dop * 0.5f;
                 gfx_add(px, py, (int)(255 * k), (int)(170 * k * heat), (int)(90 * k * heat * heat));
                 if (!pass) {
                     /* lensed image of the far side, above the shadow */
                     float ly = sqrtf(fmaxf(s * s - bx * bx, 0)) * 0.6f + 1.05f;
-                    gfx_add(px, GCY - (int)(ly * 30), (int)(150 * k), (int)(100 * k), (int)(60 * k));
-                    gfx_add(px, GCY + (int)(ly * 22), (int)(60 * k), (int)(40 * k), (int)(25 * k));
+                    gfx_add(px, GCY - (int)(ly * 30 * BK), (int)(150 * k), (int)(100 * k), (int)(60 * k));
+                    gfx_add(px, GCY + (int)(ly * 22 * BK), (int)(60 * k), (int)(40 * k), (int)(25 * k));
                 }
             }
         }
-        if (!pass) gfx_disc(GCX, GCY, 30, C_BLACK);
+        if (!pass) gfx_disc(GCX, GCY, (int)(30 * BK), C_BLACK);
     }
-    gfx_circle(GCX, GCY, 31, rgb565(255, 200, 140));
+    gfx_circle(GCX, GCY, (int)(31 * BK), rgb565(255, 200, 140));
 }
 
 static void line2(int y, const char *l, uint16_t lc, const char *r, uint16_t rc) {
     gfx_text(4, y, l, lc);
-    if (r) gfx_text(164, y, r, rc);
+    if (r) gfx_text(CX + 4, y, r, rc);
 }
 
 static void sheet_star(int y) {
@@ -472,20 +485,23 @@ void body_frame(void) {
     int bh = A.sel == 0 && A.star.kind == SK_BH, ns = A.sel == 0 && A.star.kind == SK_NS;
     if (A.help != last_help || A.help || ns || A.overlay) body_dirty = 1;
     last_help = A.help;
+    if (lay_w != scr_w || lay_h != scr_h) { body_enter(); body_dirty = 1; }   /* the window changed size */
+    gfx_full();
     if (!body_dirty) {
         if (!bh) {
             draw_globe();
             if (ring_on) ring_pass(1, 1);
         }
+        gfx_uimode();
         return;
     }
     body_dirty = 0;
 
     gfx_clear(C_BLACK);
-    for (int i = 0; i < 120; i++) {
+    for (int i = 0; i < 120 * ui_s * ui_s; i++) {
         uint32_t h = (uint32_t)(i * 2654435761u) ^ nseed;
         int b = 20 + (h >> 24) % 45;
-        gfx_add((h & 0xFFFF) % SCR_W, ((h >> 12) & 0xFFFF) % 190, b, b, b + 10);
+        gfx_add((h & 0xFFFF) % scr_w, ((h >> 12) & 0xFFFF) % (sheet_y * ui_s - 6), b, b, b + 10);
     }
     if (bh) draw_black_hole();
     else {
@@ -494,12 +510,14 @@ void body_frame(void) {
         draw_globe();
         if (ring_on) ring_pass(1, 0);
         if (ns) {
-            gfx_line_add(GCX - 60, GCY - 100, GCX + 60, GCY + 100, 120, 160, 255);
-            gfx_line_add(GCX - 59, GCY - 100, GCX + 61, GCY + 100, 60, 80, 160);
+            int a = (int)(60 * BK), c = (int)(100 * BK);
+            gfx_line_add(GCX - a, GCY - c, GCX + a, GCY + c, 120, 160, 255);
+            gfx_line_add(GCX - a + 1, GCY - c, GCX + a + 1, GCY + c, 60, 80, 160);
         }
     }
-    gfx_shade(0, 196, SCR_W, SCR_H - 196);
-    if (A.sel == 0) sheet_star(198);
-    else sheet_planet(198);
+    gfx_uimode();
+    gfx_shade(0, sheet_y, SCR_W, SCR_H - sheet_y);
+    if (A.sel == 0) sheet_star(sheet_y + 2);
+    else sheet_planet(sheet_y + 2);
     if (A.help) hud_help(HELP);
 }

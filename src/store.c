@@ -1,4 +1,4 @@
-/* Everything kept on the SD card, in the PicoSpace folder at its root:
+/* Everything saved to disk, in the data folder beside the program:
  *   settings.txt   key=value lines
  *   bookmarks.txt  "useed gal x y z name"
  *   names.txt      "gseed sx sy sz idx body name"  (your names for stars and planets)
@@ -258,7 +258,7 @@ void name_sc(int x, int y, int z, const char *name) { name_put(sc_seed_of(x, y, 
 
 static void names_save(void) {
     void *f = plat_fopen("names.txt", 1);
-    if (!f) { toast("No SD card: name kept until power off"); return; }
+    if (!f) { toast("Could not save: name kept until you quit"); return; }
     char b[96];
     for (int i = 0; i < nnames; i++) {
         entry_t *e = &names[i];
@@ -357,7 +357,7 @@ void log_del(int i) {
     memset(visited, 0, sizeof visited);
     for (int k = 0; k < nlog; k++) visited_add(vhash(logs[k].gseed, logs[k].sx, logs[k].sy, logs[k].sz, logs[k].idx));
     del_out = plat_fopen("log.tmp", 1);
-    if (!del_out) { toast("No SD card: removed until power off"); return; }
+    if (!del_out) { toast("Could not save: removed until you quit"); return; }
     del_n = 0;
     read_lines("log.txt", del_line);
     int ok = plat_fclose(del_out);
@@ -418,7 +418,7 @@ void bookmark_add(const char *name) {
     b->scx = sc_x; b->scy = sc_y; b->scz = sc_z;
     b->x = A.cam.px; b->y = A.cam.py; b->z = A.cam.pz;
     snprintf(b->name, sizeof b->name, "%s", name);
-    toast(bms_save() ? "Bookmarked: %s" : "No SD card: bookmark not saved", b->name);
+    toast(bms_save() ? "Bookmarked: %s" : "Could not save the bookmark", b->name);
 }
 
 void bookmark_del(int i) {
@@ -457,7 +457,7 @@ static int shot_next = 1;
 static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
 void screenshot(void) {
-    if (!plat_fs_ready()) { toast("No SD card"); return; }
+    if (!plat_fs_ready()) { toast("Could not save the screenshot"); return; }
     char fn[24];
     for (;; shot_next++) {                     /* the first free number */
         snprintf(fn, sizeof fn, "shot_%03d.bmp", shot_next);
@@ -469,16 +469,16 @@ void screenshot(void) {
     void *f = plat_fopen(fn, 1);
     if (!f) { toast("Could not write %s", fn); return; }
     uint8_t h[54] = { 'B', 'M' };
-    uint32_t row = SCR_W * 3, size = row * SCR_H;
+    uint32_t row = (uint32_t)scr_w * 3, size = row * scr_h;
     le32(h + 2, 54 + size); le32(h + 10, 54); le32(h + 14, 40);
-    le32(h + 18, SCR_W); le32(h + 22, SCR_H);
+    le32(h + 18, scr_w); le32(h + 22, scr_h);
     h[26] = 1; h[28] = 24;
     le32(h + 34, size); le32(h + 38, 2835); le32(h + 42, 2835);
     int ok = plat_fwrite(f, h, 54) == 54;
-    static uint8_t line[SCR_W * 3];
-    for (int y = SCR_H - 1; y >= 0 && ok; y--) {          /* BMP rows go bottom up, as B G R */
-        const uint16_t *p = &fb[y * SCR_W];
-        for (int x = 0; x < SCR_W; x++) {
+    uint8_t *line = malloc((size_t)scr_w * 3);
+    for (int y = scr_h - 1; y >= 0 && ok; y--) {          /* BMP rows go bottom up, as B G R */
+        const uint16_t *p = &fb[y * scr_w];
+        for (int x = 0; x < scr_w; x++) {
             uint16_t c = p[x];
             int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
             line[x * 3] = (uint8_t)(b * 255 / 31);
@@ -488,7 +488,7 @@ void screenshot(void) {
         ok = plat_fwrite(f, line, (int)row) == (int)row;
     }
     ok = plat_fclose(f) && ok;
-    if (ok) toast("Saved PicoSpace/%s", fn);
+    if (ok) toast("Saved data/%s", fn);
     else toast("Screenshot failed");
     shot_next++;
 }

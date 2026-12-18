@@ -1,9 +1,12 @@
-/* 320x320 RGB565 framebuffer drawing. */
+/* RGB565 framebuffer drawing, in full-resolution or UI space (see platform.h). */
 #pragma once
 #include <stdint.h>
 #include "platform.h"
 
-extern uint16_t fb[SCR_W * SCR_H];
+extern uint16_t *fb;
+void gfx_resize(int w, int h);             /* the window changed size */
+static inline void gfx_full(void) { gfx_ui = 0; }   /* draw at full resolution */
+static inline void gfx_uimode(void) { gfx_ui = 1; } /* draw in UI space */
 
 static inline uint16_t rgb565(int r, int g, int b) {
     return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xFF) >> 3));
@@ -29,8 +32,8 @@ void gfx_disc(int cx, int cy, int rad, uint16_t c);
 void gfx_glow(float cx, float cy, float rad, int r, int g, int b);  /* soft additive blob */
 int  gfx_text(int x, int y, const char *s, uint16_t c);   /* returns width in px */
 int  gfx_textf(int x, int y, uint16_t c, const char *fmt, ...);
-#define FONT_W 6
-#define FONT_H 12
+#define FONT_W (gfx_ui ? 6 : 6 * ui_s)   /* text is always drawn at the UI scale */
+#define FONT_H (gfx_ui ? 12 : 12 * ui_s)
 
 /* Low-resolution light accumulator, smoothed up to full screen: used for the
  * Milky Way glow and the galaxy map. */

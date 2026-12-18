@@ -6,20 +6,26 @@
 #include "gfx.h"
 #include "font6x12.h"
 
-uint16_t fb[SCR_W * SCR_H];
+uint16_t *fb;
+int scr_w = 320, scr_h = 320, ui_s = 1, gfx_ui = 1;
+static size_t fb_cap;
 
-void gfx_clear(uint16_t c) {
-    if (c == 0) { memset(fb, 0, sizeof fb); return; }
-    for (int i = 0; i < SCR_W * SCR_H; i++) fb[i] = c;
+void gfx_resize(int w, int h) {
+    if (w < 320) w = 320;
+    if (h < 240) h = 240;
+    scr_w = w; scr_h = h;
+    ui_s = h / 360 > 1 ? h / 360 : 1;                  /* text about as tall, relative to the screen, as on the PicoCalc */
+    size_t n = (size_t)w * h;
+    if (n > fb_cap) { free(fb); fb = calloc(n, 2); fb_cap = n; }
 }
 
-void gfx_pset(int x, int y, uint16_t c) {
-    if ((unsigned)x < SCR_W && (unsigned)y < SCR_H) fb[y * SCR_W + x] = c;
+/* real pixels */
+static inline void r_pset(int x, int y, uint16_t c) {
+    if ((unsigned)x < (unsigned)scr_w && (unsigned)y < (unsigned)scr_h) fb[y * scr_w + x] = c;
 }
-
-HOT void gfx_add(int x, int y, int r, int g, int b) {
-    if ((unsigned)x >= SCR_W || (unsigned)y >= SCR_H) return;
-    uint16_t *p = &fb[y * SCR_W + x];
+static inline void r_add(int x, int y, int r, int g, int b) {
+    if ((unsigned)x >= (unsigned)scr_w || (unsigned)y >= (unsigned)scr_h) return;
+    uint16_t *p = &fb[y * scr_w + x];
     int pr = (*p >> 8) & 0xF8, pg = (*p >> 3) & 0xFC, pb = (*p << 3) & 0xF8;
     pr += r; pg += g; pb += b;
     if (pr > 255) pr = 255;
@@ -27,24 +33,47 @@ HOT void gfx_add(int x, int y, int r, int g, int b) {
     if (pb > 255) pb = 255;
     *p = rgb565(pr, pg, pb);
 }
-
-HOT void gfx_fill(int x, int y, int w, int h, uint16_t c) {
+static void r_fill(int x, int y, int w, int h, uint16_t c) {
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > SCR_W) w = SCR_W - x;
-    if (y + h > SCR_H) h = SCR_H - y;
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++) fb[(y + j) * SCR_W + x + i] = c;
+    if (x + w > scr_w) w = scr_w - x;
+    if (y + h > scr_h) h = scr_h - y;
+    for (int j = 0; j < h; j++) {
+        uint16_t *p = &fb[(y + j) * scr_w + x];
+        for (int i = 0; i < w; i++) p[i] = c;
+    }
+}
+
+void gfx_clear(uint16_t c) {
+    size_t n = (size_t)scr_w * scr_h;
+    if (c == 0) { memset(fb, 0, n * 2); return; }
+    for (size_t i = 0; i < n; i++) fb[i] = c;
+}
+
+void gfx_pset(int x, int y, uint16_t c) {
+    if (!gfx_ui || ui_s == 1) { r_pset(x, y, c); return; }
+    r_fill(x * ui_s, y * ui_s, ui_s, ui_s, c);
+}
+
+HOT void gfx_add(int x, int y, int r, int g, int b) {
+    if (!gfx_ui || ui_s == 1) { r_add(x, y, r, g, b); return; }
+    for (int j = 0; j < ui_s; j++) for (int i = 0; i < ui_s; i++) r_add(x * ui_s + i, y * ui_s + j, r, g, b);
+}
+
+HOT void gfx_fill(int x, int y, int w, int h, uint16_t c) {
+    if (gfx_ui) { x *= ui_s; y *= ui_s; w *= ui_s; h *= ui_s; }
+    r_fill(x, y, w, h, c);
 }
 
 HOT void gfx_shade(int x, int y, int w, int h) {
+    if (gfx_ui) { x *= ui_s; y *= ui_s; w *= ui_s; h *= ui_s; }
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > SCR_W) w = SCR_W - x;
-    if (y + h > SCR_H) h = SCR_H - y;
+    if (x + w > scr_w) w = scr_w - x;
+    if (y + h > scr_h) h = scr_h - y;
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) {
-            uint16_t *p = &fb[(y + j) * SCR_W + x + i];
+            uint16_t *p = &fb[(y + j) * scr_w + x + i];
             *p = (uint16_t)((*p >> 2) & 0x39E7);   /* quarter brightness */
         }
 }
@@ -55,7 +84,7 @@ void gfx_line(int x0, int y0, int x1, int y1, uint16_t c) {
     int err = dx + dy, n = 0;
     for (;;) {
         gfx_pset(x0, y0, c);
-        if ((x0 == x1 && y0 == y1) || ++n > 2000) break;
+        if ((x0 == x1 && y0 == y1) || ++n > 8000) break;
         int e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
@@ -68,7 +97,7 @@ void gfx_line_add(int x0, int y0, int x1, int y1, int r, int g, int b) {
     int err = dx + dy, n = 0;
     for (;;) {
         gfx_add(x0, y0, r, g, b);
-        if ((x0 == x1 && y0 == y1) || ++n > 2000) break;
+        if ((x0 == x1 && y0 == y1) || ++n > 8000) break;
         int e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
@@ -97,38 +126,41 @@ void gfx_disc(int cx, int cy, int rad, uint16_t c) {
 HOT void gfx_glow(float cx, float cy, float rad, int r, int g, int b) {
     static uint8_t lut[256];          /* falloff by (distance/rad)^2, 0..8.5 in 1/30 steps */
     if (!lut[0]) for (int i = 0; i < 256; i++) { float q = i / 30.0f; lut[i] = (uint8_t)(255 / (1 + q * q * 0.6f)); }
-    if (rad < 0.6f) { gfx_add((int)cx, (int)cy, r, g, b); return; }
-    if (rad > 64) rad = 64;
+    if (gfx_ui) { cx *= ui_s; cy *= ui_s; rad *= ui_s; }
+    if (rad < 0.6f) { r_add((int)cx, (int)cy, r, g, b); return; }
+    if (rad > 64 * ui_s) rad = 64.0f * ui_s;
     int R = (int)(rad * 2.92f) + 1;
     int x0 = (int)cx, y0 = (int)cy;
     int k = (int)(30.0f * 65536.0f / (rad * rad));    /* d2 -> lut index, 16.16 */
     for (int y = -R; y <= R; y++) {
         int py = y0 + y;
-        if ((unsigned)py >= SCR_H) continue;
+        if ((unsigned)py >= (unsigned)scr_h) continue;
         int span = (int)sqrtf((float)(R * R - y * y));
-        int xa = x0 - span < 0 ? 0 : x0 - span, xb = x0 + span >= SCR_W ? SCR_W - 1 : x0 + span;
+        int xa = x0 - span < 0 ? 0 : x0 - span, xb = x0 + span >= scr_w ? scr_w - 1 : x0 + span;
         for (int px = xa; px <= xb; px++) {
             int dx = px - x0;
             uint32_t i = (uint32_t)((int64_t)(dx * dx + y * y) * k >> 16);
             if (i > 255) continue;
             int f = lut[i];
             if (f < 5) continue;
-            gfx_add(px, py, (r * f) >> 8, (g * f) >> 8, (b * f) >> 8);
+            r_add(px, py, (r * f) >> 8, (g * f) >> 8, (b * f) >> 8);
         }
     }
 }
 
 HOT int gfx_text(int x, int y, const char *s, uint16_t c) {
     int x0 = x;
-    for (; *s; s++, x += FONT_W) {
+    int k = gfx_ui ? 1 : ui_s;               /* glyph pixels per step in the current space */
+    for (; *s; s++, x += 6 * k) {
         int ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';
         const uint8_t *g = font6x12[ch - 32];
-        for (int r = 0; r < FONT_H; r++) {
+        int rx = gfx_ui ? x * ui_s : x, ry = gfx_ui ? y * ui_s : y;
+        for (int r = 0; r < 12; r++) {
             uint8_t bits = g[r];
             if (!bits) continue;
             for (int i = 0; i < 6; i++)
-                if (bits & (0x80 >> i)) gfx_pset(x + i, y + r, c);
+                if (bits & (0x80 >> i)) r_fill(rx + i * ui_s, ry + r * ui_s, ui_s, ui_s, c);
         }
     }
     return x - x0;
@@ -197,7 +229,7 @@ void haze_splat(haze_t *hz, float x, float y, float rad, float r, float g, float
 /* [1 2 1] blur in both directions, run `passes` times: points become soft glow. */
 HOT void haze_blur(haze_t *hz, int passes) {
     int W = hz->w, H = hz->h, W3 = W * 3;
-    uint16_t tmp[200 * 3];
+    static uint16_t tmp[4096 * 3];
     for (int p = 0; p < passes; p++) {
         for (int y = 0; y < H; y++) {
             uint16_t *row = &hz->buf[y * W3];
@@ -209,7 +241,7 @@ HOT void haze_blur(haze_t *hz, int passes) {
             for (int i = 3; i < W3 - 3; i++) row[i] = (uint16_t)((tmp[i - 3] + 2 * tmp[i] + tmp[i + 3]) >> 2);
         }
         /* vertical: walk rows, keeping the previous original row */
-        uint16_t prev[200 * 3];
+        static uint16_t prev[4096 * 3];
         memcpy(prev, hz->buf, (size_t)W3 * 2);
         for (int i = 0; i < W3; i++) hz->buf[i] = (uint16_t)((2 * prev[i] + hz->buf[W3 + i]) >> 2);
         for (int y = 1; y < H; y++) {
@@ -222,36 +254,39 @@ HOT void haze_blur(haze_t *hz, int passes) {
     }
 }
 
-/* Upscale the haze onto the framebuffer. It REPLACES what is there, so it is
- * drawn first and doubles as the screen clear. It may start while the last
- * frame is still being sent: each row waits until the DMA has passed it. Work is done on a 160x160 grid
- * (bilinear from the haze), each grid cell filling a 2x2 block of pixels. */
-#define HG 160
+/* Upscale the haze onto the whole framebuffer (bilinear, in 2x2 pixel blocks).
+ * It REPLACES what is there, so it is drawn first and doubles as the clear. */
 HOT void haze_blit(haze_t *hz, float gain) {
-    static uint8_t xi0[HG], xi1[HG], xw[HG];
-    static int built_w;
-    static uint16_t rowc[HG];
-    int W = hz->w, H = hz->h;
-    if (built_w != W) {
-        for (int x = 0; x < HG; x++) {
-            int fx = ((x * 2 + 1) * W * 128) / HG - 128;
+    static int *xi0, *xi1, *xw, cap_w, built_w, built_sw;
+    static uint16_t *rowc;
+    int W = hz->w, H = hz->h, GW = (scr_w + 1) / 2, GH = (scr_h + 1) / 2;
+    if (GW > cap_w) {
+        free(xi0); free(xi1); free(xw); free(rowc);
+        xi0 = malloc(GW * sizeof(int)); xi1 = malloc(GW * sizeof(int)); xw = malloc(GW * sizeof(int));
+        rowc = malloc(GW * sizeof(uint16_t)); cap_w = GW; built_w = 0;
+    }
+    if (built_w != W || built_sw != GW) {
+        for (int x = 0; x < GW; x++) {
+            int fx = (int)(((x * 2 + 1) * (int64_t)W * 128) / GW) - 128;
             if (fx < 0) fx = 0;
-            xi0[x] = (uint8_t)(fx >> 8); xw[x] = (uint8_t)(fx & 255);
-            xi1[x] = (uint8_t)((fx >> 8) + 1 < W ? (fx >> 8) + 1 : W - 1);
+            xi0[x] = fx >> 8; xw[x] = fx & 255;
+            xi1[x] = (fx >> 8) + 1 < W ? (fx >> 8) + 1 : W - 1;
+            if (xi0[x] > W - 1) xi0[x] = W - 1;
         }
-        built_w = W;
+        built_w = W; built_sw = GW;
     }
     uint32_t g16 = (uint32_t)(gain * 256.0f);
-    for (int gy = 0; gy < HG; gy++) {
-        int fy = ((gy * 2 + 1) * H * 128) / HG - 128;
+    for (int gy = 0; gy < GH; gy++) {
+        int fy = (int)(((gy * 2 + 1) * (int64_t)H * 128) / GH) - 128;
         if (fy < 0) fy = 0;
         int y0 = fy >> 8;
+        if (y0 > H - 1) y0 = H - 1;
         uint32_t wy = (uint32_t)(fy & 255);
         int y1 = y0 + 1 < H ? y0 + 1 : H - 1;
         const uint16_t *r0 = &hz->buf[y0 * W * 3], *r1 = &hz->buf[y1 * W * 3];
-        for (int x = 0; x < HG; x++) {
+        for (int x = 0; x < GW; x++) {
             const uint16_t *a0 = &r0[xi0[x] * 3], *a1 = &r0[xi1[x] * 3], *b0 = &r1[xi0[x] * 3], *b1 = &r1[xi1[x] * 3];
-            uint32_t wx = xw[x];
+            uint32_t wx = (uint32_t)xw[x];
             uint32_t v[3];
             for (int k = 0; k < 3; k++) {
                 uint32_t a = (a0[k] * (256 - wx) + a1[k] * wx) >> 8;
@@ -261,8 +296,11 @@ HOT void haze_blit(haze_t *hz, float gain) {
             }
             rowc[x] = rgb565((int)v[0], (int)v[1], (int)v[2]);
         }
-        plat_wait_rows(gy * 2 + 1);              /* chase the DMA still sending the last frame */
-        uint32_t *o0 = (uint32_t *)&fb[(gy * 2) * SCR_W], *o1 = (uint32_t *)&fb[(gy * 2 + 1) * SCR_W];
-        for (int x = 0; x < HG; x++) { uint32_t c = rowc[x] | ((uint32_t)rowc[x] << 16); o0[x] = c; o1[x] = c; }
+        for (int dy = 0; dy < 2; dy++) {
+            int y = gy * 2 + dy;
+            if (y >= scr_h) break;
+            uint16_t *o = &fb[y * scr_w];
+            for (int x = 0; x < scr_w; x++) o[x] = rowc[x >> 1];
+        }
     }
 }
