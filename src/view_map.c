@@ -2,12 +2,14 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "app.h"
 #include "gfx.h"
 #include "platform.h"
 
 #define MAP_HZ 160
-#define ZMIN (300.0f / 130000.0f)
+#define ZMIN (300.0f / 24000000.0f)      /* out to the neighbouring galaxies */
+#define ZGAL (300.0f / 130000.0f)           /* below this the home galaxy stops brightening */
 #define ZMAX (320.0f / 1500.0f)
 
 void map_enter(void) {
@@ -15,21 +17,35 @@ void map_enter(void) {
     A.mz = A.cam.pz;
 }
 
+/* the galaxy whose disc covers a map point, -1 for none */
+static int map_gal_at(double x, double z) {
+    for (int i = 0; i < NGAL; i++) {
+        double dx = gals[i].x - gals[cur_gal].x - x, dz = gals[i].z - gals[cur_gal].z - z;
+        if (dx * dx + dz * dz < 60000.0 * 60000.0) return i;
+    }
+    return -1;
+}
+
 void map_key(int k) {
     switch (k) {
-    case '=': case '+': case 'z': A.mzoom *= 1.4f; break;
-    case '-': case '_': case 'x': A.mzoom /= 1.4f; break;
+    case '=': case 'z': A.mzoom *= 1.4f; break;
+    case '-': case 'x': A.mzoom /= 1.4f; break;
+    case '+': A.mzoom *= 5; break;       /* shift: big steps */
+    case '_': A.mzoom /= 5; break;
     case 'c': A.mx = A.cam.px; A.mz = A.cam.pz; break;
     case 'n': case 'p':                  /* the other galaxies of this universe */
         universe_jump((cur_gal + (k == 'n' ? 1 : NGAL - 1)) % NGAL);
         A.mx = A.cam.px; A.mz = A.cam.pz;
         break;
-    case K_ENTER:
+    case K_ENTER: {
         A.cam.px = A.mx; A.cam.pz = A.mz; A.cam.py = 20;
+        int g = map_gal_at(A.mx, A.mz);     /* in another galaxy: free flight switches to it */
+        if (g >= 0) A.cam.py = gals[g].y - gals[cur_gal].y + 20;
         A.cam.speed = 0;
         A.has_target = 0; A.autopilot = 0;
         app_set_view(V_SPACE);
         break;
+    }
     case K_ESC: case 'g': app_set_view(V_SPACE); break;
     default: break;
     }
@@ -40,7 +56,8 @@ void map_key(int k) {
 static const char *const HELP[] = {
     "GALAXY MAP",
     "Arrows    move the cursor",
-    "Z / X     zoom in / out  (also + / -)",
+    "Z / X     zoom in / out (hold; also = / -)",
+    "+ / _     zoom x5 (shift)",
     "C         centre on your position",
     "ENTER     jump to the cursor",
     "N / P     jump to next / previous galaxy",
@@ -49,6 +66,10 @@ static const char *const HELP[] = {
 };
 
 void map_frame(void) {
+    if (plat_held('z') || plat_held('=')) A.mzoom *= powf(2.5f, A.dt);   /* hold to keep zooming */
+    if (plat_held('x') || plat_held('-')) A.mzoom /= powf(2.5f, A.dt);
+    if (A.mzoom < ZMIN) A.mzoom = ZMIN;
+    if (A.mzoom > ZMAX) A.mzoom = ZMAX;
     float pan = 140.0f * A.dt / A.mzoom;
     if (plat_held(K_LEFT))  A.mx -= pan;
     if (plat_held(K_RIGHT)) A.mx += pan;
@@ -58,7 +79,7 @@ void map_frame(void) {
     haze_t hz;
     haze_init(&hz, arena, MAP_HZ, MAP_HZ);
     float zk = A.mzoom * (float)MAP_HZ / SCR_W;
-    float w = 1.2f * powf(A.mzoom / ZMIN, 0.9f);
+    float w = 1.2f * powf((A.mzoom > ZGAL ? A.mzoom : ZGAL) / ZGAL, 0.9f);
     float qx = (float)A.mx, qz = (float)A.mz;
     for (int i = 0; i < NBG; i++) {
         float hx = (bg_pts[i].x * 2.0f - qx) * zk + MAP_HZ / 2;
@@ -67,6 +88,24 @@ void map_frame(void) {
         uint16_t c = bg_pts[i].col;
         haze_add1(&hz, (int)hx, (int)hy, (int)(((c >> 8) & 0xF8) * w), (int)(((c >> 3) & 0xFC) * w),
                   (int)(((c << 3) & 0xF8) * w));
+    }
+    /* the other galaxies, as glows, once zoomed out far enough */
+    float hk = (float)MAP_HZ / SCR_W;
+    for (int i = 0; i < NGAL; i++) {
+        if (i == cur_gal) continue;
+        float hx = (float)((gals[i].x - gals[cur_gal].x - A.mx) * A.mzoom * hk) + MAP_HZ / 2;
+        float hy = (float)((gals[i].z - gals[cur_gal].z - A.mz) * A.mzoom * hk) + MAP_HZ / 2;
+        float rad = 50000.0f * A.mzoom * hk;
+        if (hx < -rad - 2 || hy < -rad - 2 || hx > MAP_HZ + rad + 2 || hy > MAP_HZ + rad + 2) continue;
+        if (rad < 1.2f) haze_add(&hz, hx, hy, gals[i].r * 2.5f, gals[i].g * 2.5f, gals[i].b * 2.5f);
+        else {
+            haze_splat(&hz, hx, hy, rad > 80 ? 80 : rad, gals[i].r * 0.9f, gals[i].g * 0.9f, gals[i].b * 0.9f);
+            haze_splat(&hz, hx, hy, rad * 0.3f, 300, 260, 200);
+        }
+    }
+    if (A.mzoom < ZGAL) {                /* our own galaxy, when its points thin out */
+        float hx = (float)(-A.mx * A.mzoom * hk) + MAP_HZ / 2, hy = (float)(-A.mz * A.mzoom * hk) + MAP_HZ / 2;
+        haze_add(&hz, hx, hy, 600, 560, 500);
     }
     haze_blur(&hz, 1);
     haze_blit(&hz, 1.0f);              /* clears the screen, chasing the DMA of the last frame */
@@ -96,7 +135,9 @@ void map_frame(void) {
     gfx_textf(SCR_W - 3 - FONT_W * 12, 2, C_DIM, "galaxy %2d/%d", cur_gal + 1, NGAL);
 
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
-    gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));
+    int cg = map_gal_at(A.mx, A.mz);
+    if (cg >= 0 && cg != cur_gal) gfx_textf(3, SCR_H - 38, C_ACCENT, "%s galaxy", gals[cg].name);
+    else gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));
     double dc = sqrt(A.mx * A.mx + A.mz * A.mz);
     double dx = A.mx - A.cam.px, dz = A.mz - A.cam.pz, dy = A.cam.py - 20, dy2 = dy * dy;
     fmt_dist_ly(buf, sizeof buf, dc);
@@ -105,5 +146,19 @@ void map_frame(void) {
     gfx_textf(164, SCR_H - 26, C_DIM, "From you %s", buf);
     gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", galaxy_density(A.mx, 0, A.mz));
     gfx_text(SCR_W - 3 - FONT_W * 20, SCR_H - 13, "ENTER jump   H help", C_DIM);
+    if (A.mzoom < ZGAL * 0.5f) {         /* names of the galaxies in view, where they fit */
+        int lx[NGAL], ly[NGAL], nl = 0;
+        for (int i = 0; i < NGAL; i++) {
+            int x = 160 + (int)((gals[i].x - gals[cur_gal].x - A.mx) * A.mzoom);
+            int y = 160 + (int)((gals[i].z - gals[cur_gal].z - A.mz) * A.mzoom);
+            if (x < 0 || x > SCR_W - 30 || y < 18 || y > SCR_H - 54) continue;
+            int w = FONT_W * (int)strlen(gals[i].name), clash = 0;
+            for (int j = 0; j < nl && !clash; j++)
+                clash = x + 5 < lx[j] + 72 && lx[j] < x + 5 + w && abs(y - ly[j]) < FONT_H;
+            if (clash) continue;
+            lx[nl] = x + 5; ly[nl++] = y;
+            gfx_text(x + 5, y + 4, gals[i].name, i == cur_gal ? C_WARN : C_DIM);
+        }
+    }
     if (A.help) hud_help(HELP);
 }
