@@ -347,22 +347,38 @@ float var_dlog(int var, float t) {
 }
 
 /* ---------------- the universe ---------------- */
+/* Galaxies sit one to a cell of a 16x16x16 grid of 1.15 Mly cells, in cells
+ * picked by a scrambling of the galaxy's number, at a random spot inside the
+ * middle 80% of the cell. So the spread is even and random-looking, with no
+ * clumping toward home, and no two galaxies are ever closer than ~230 kly
+ * (their discs are 100 kly across). Galaxy 0, home, is at the centre. */
+#define GCELL 1.15e6
+static uint32_t cell_perm(uint32_t i, uint64_t key) {   /* a shuffle of 0..4095 */
+    uint32_t l = i >> 6, r = i & 63;
+    for (int k = 0; k < 4; k++) {
+        uint32_t t = r;
+        r = l ^ (uint32_t)(mix64(key + (uint64_t)k * 0x9E37ull + r) & 63);
+        l = t;
+    }
+    return (l << 6) | r;
+}
+
+uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)universe_seed << 12) + (uint64_t)i) : universe_seed; }
+
 void universe_init(uint32_t useed, int count) {
     universe_seed = useed;
     ngal = count < 1 ? 1 : count > NGAL_MAX ? NGAL_MAX : count;
-    rng_t r = { mix64(useed * 104729ull + 77) };
-    for (int i = 0; i < ngal; i++) {           /* the same draws for each i: more galaxies only add */
-        galaxy_t *g = &gals[i];
-        g->seed = i ? (uint32_t)mix64(((uint64_t)useed << 8) + (uint64_t)i) : useed;
-        if (i) {
-            /* a few close neighbours, the rest up to ~9 Mly away */
-            double d = i < 4 ? rng_range(&r, 0.35e6f, 1.2e6f) : rng_log(&r, 1.2e6f, 9e6f);
-            float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
-            g->x = (float)(d * st * cosf(ph)); g->y = (float)(d * ct); g->z = (float)(d * st * sinf(ph));
-        } else g->x = g->y = g->z = 0;
-        float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
-        (void)st; (void)ph; (void)ct;      /* every disc lies in the shared X-Z plane, as its own model does */
-        (void)rng_f(&r);                  /* was the colour: keeps later galaxies where they were */
+    uint64_t key = mix64(useed * 104729ull + 77);
+    const uint32_t home = (8u << 8) | (8u << 4) | 8u;            /* cell (0,0,0) */
+    gals[0].x = gals[0].y = gals[0].z = 0;
+    for (int i = 1; i < ngal; i++) {
+        uint32_t c = cell_perm((uint32_t)i, key);
+        if (c == home) c = cell_perm(0, key);                     /* galaxy 0 took the home cell */
+        rng_t r = { mix64(key ^ ((uint64_t)i << 20)) };
+        int cx = (int)(c >> 8) - 8, cy = (int)((c >> 4) & 15) - 8, cz = (int)(c & 15) - 8;
+        gals[i].x = (int16_t)((cx + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
+        gals[i].y = (int16_t)((cy + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
+        gals[i].z = (int16_t)((cz + rng_range(&r, -0.4f, 0.4f)) * GCELL / GAL_UNIT);
     }
     galaxy_enter(0);
 }
@@ -371,18 +387,18 @@ const char *gal_name(int i) {
     static char buf[4][14];
     static int k;
     char *b = buf[k = (k + 1) & 3];
-    make_name(mix64(gals[i].seed + 999), b, 12);     /* as galaxy_init names it */
+    make_name(mix64(gal_seed(i) + 999), b, 12);     /* as galaxy_init names it */
     return b;
 }
 
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b) {
-    float warm = (float)(mix64(gals[i].seed * 3ull + 11) & 1023) / 1023.0f;
+    float warm = (float)(mix64(gal_seed(i) * 3ull + 11) & 1023) / 1023.0f;
     *r = (uint8_t)(200 + 55 * warm); *g = (uint8_t)(200 + 20 * warm); *b = (uint8_t)(255 - 70 * warm);
 }
 
 void galaxy_enter(int i) {
     cur_gal = i;
-    galaxy_init(gals[i].seed);
+    galaxy_init(gal_seed(i));
 }
 
 /* ---------------- whole galaxy ---------------- */

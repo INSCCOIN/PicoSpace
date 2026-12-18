@@ -71,7 +71,7 @@ void journal_frame(void) {
         if (tab) {
             entry_t *e = &logs[nlog - 1 - i];
             const char *gname = "?";
-            for (int g = 0; g < ngal; g++) if (gals[g].seed == e->gseed) gname = gal_name(g);
+            for (int g = 0; g < ngal; g++) if (gal_seed(g) == e->gseed) gname = gal_name(g);
             gfx_textf(6, y, i == sel ? C_TEXT : C_DIM, "%3d %s", nlog_total - i, e->name);
             gfx_text(SCR_W - 6 - FONT_W * (int)strlen(gname), y, gname, C_DIM);
         } else {

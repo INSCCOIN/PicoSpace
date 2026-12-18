@@ -65,16 +65,22 @@ extern const char *(*name_hook)(int32_t sx, int32_t sy, int32_t sz, int idx, int
  * Positions are in ly in one frame shared by all galaxies; galaxy 0 sits at
  * the origin. Each galaxy has its own seed and its own local coordinates (the
  * camera's position is always local to the current galaxy). */
-#define NGAL_MAX 512               /* the most galaxies a universe can have (settings) */
-typedef struct {
-    float x, y, z;                 /* ly; float is ~1 ly at 9 Mly, plenty */
-    uint32_t seed;                 /* its name and colour come from this */
-} galaxy_t;
+#define NGAL_MAX 2048              /* the most galaxies a universe can have (settings) */
+#define GAL_UNIT 300.0             /* ly per unit of a stored galaxy position */
+typedef struct { int16_t x, y, z; } galaxy_t;   /* 6 bytes, so 2048 fit in RAM */
+static inline double gal_x(int i);
+static inline double gal_y(int i);
+static inline double gal_z(int i);
+uint32_t gal_seed(int i);          /* its name and colour come from this */
 const char *gal_name(int i);       /* valid until the 4th call after */
 void gal_color(int i, uint8_t *r, uint8_t *g, uint8_t *b);
 extern galaxy_t gals[NGAL_MAX];
-extern int ngal;                   /* galaxies in this universe, 48..512 */
+extern int ngal;                   /* galaxies in this universe, 48..2048 */
 extern int cur_gal;
 extern uint32_t universe_seed;
 void universe_init(uint32_t useed, int count);                /* also enters galaxy 0 */
 void galaxy_enter(int i);
+
+static inline double gal_x(int i) { return gals[i].x * GAL_UNIT; }
+static inline double gal_y(int i) { return gals[i].y * GAL_UNIT; }
+static inline double gal_z(int i) { return gals[i].z * GAL_UNIT; }

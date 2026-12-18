@@ -286,9 +286,9 @@ static void roll(float a)  { rot2(A.cam.rt, A.cam.up, a); }
 
 /* ---------------- targets ---------------- */
 static void gal_rel(int i, double *o) {           /* galaxy i relative to the camera */
-    o[0] = gals[i].x - gals[cur_gal].x - A.cam.px;
-    o[1] = gals[i].y - gals[cur_gal].y - A.cam.py;
-    o[2] = gals[i].z - gals[cur_gal].z - A.cam.pz;
+    o[0] = gal_x(i) - gal_x(cur_gal) - A.cam.px;
+    o[1] = gal_y(i) - gal_y(cur_gal) - A.cam.py;
+    o[2] = gal_z(i) - gal_z(cur_gal) - A.cam.pz;
 }
 
 static void target_pos(double *t) {
@@ -589,7 +589,9 @@ static void build_nebulae(void) {
         float sx, sy, dep;
         if (!project(x, y, z, &sx, &sy, &dep)) continue;
         float R = 45000;
+        if (sx < -400 || sx > SCR_W + 400 || sy < -400 || sy > SCR_H + 400) continue;
         haze_blob(sx, sy, fo * R * 0.3f / dep, 0.6f, 255, 225, 180);         /* the warm core */
+        if (fo * R / dep < 3) continue;                                       /* too small for a disc */
         for (int b = 0; b < 8; b++) {
             float an = b * 0.785398f, ca = cosf(an) * R * 0.55f, sa = sinf(an) * R * 0.55f;
             float px = x + u[0] * ca + v[0] * sa, py = y + u[1] * ca + v[1] * sa, pz = z + u[2] * ca + v[2] * sa;
@@ -676,6 +678,7 @@ static const uint8_t MEMBER_COL[2][4][3] = {
 static void draw_dso(const dso_t *d) {
     float x = d->x - (float)A.cam.px, y = d->y - (float)A.cam.py, z = d->z - (float)A.cam.pz;
     float d2 = x * x + y * y + z * z, sx, sy, dep;
+    if (d2 > 2.5e10f) return;                         /* >160 kly: lost in its galaxy's glow */
     int cl = d->type == DSO_OPEN || d->type == DSO_GLOB || d->type == DSO_EMIS;
     if (cl && d2 < d->radius * d->radius * 900) {
         rng_t r = { d->seed ^ 0x5157ull };

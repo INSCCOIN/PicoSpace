@@ -265,7 +265,7 @@ void log_visit(const star_t *s, const system_t *sys) {
 }
 
 static int find_gal(uint32_t gseed) {
-    for (int i = 0; i < ngal; i++) if (gals[i].seed == gseed) return i;
+    for (int i = 0; i < ngal; i++) if (gal_seed(i) == gseed) return i;
     return -1;
 }
 

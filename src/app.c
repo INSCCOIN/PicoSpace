@@ -72,8 +72,8 @@ static int set_on, set_sel;
 static uint32_t set_seed0;
 static int set_ngal0;
 #define NSET 12
-static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512 };
-#define NSTEPS 7
+static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048 };
+#define NSTEPS 11
 
 static void settings_key(int k) {
     int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
