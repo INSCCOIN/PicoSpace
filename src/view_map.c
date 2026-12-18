@@ -9,7 +9,7 @@
 #include "rng.h"
 
 #define MAP_HZ 160
-#define ZMIN (320.0f / 4.0e8f)            /* out across many superclusters */
+#define ZMIN (320.0f / 1.6e9f)            /* out across many superclusters */
 #define ZSC  (300.0f / 40.0e6f)           /* below this, superclusters show */
 #define ZGAL (300.0f / 130000.0f)           /* below this the home galaxy stops brightening */
 #define ZMAX (320.0f / 1500.0f)
@@ -36,10 +36,13 @@ static double hsd;                         /* its distance from you */
 static int16_t scl[NSCL][5];               /* supercluster labels near the cursor: x y z u v */
 static int nscl;
 static double sbase[3];                    /* the cursor in the universe frame, set each frame */
+static int bcx, bcy, bcz;                  /* the cell nearest the cursor */
+static float sfb[3];                        /* the cursor's offset from that cell's centre */
 static float scu(int x, int y, int z, float *u, float *v) {   /* a supercluster on screen; returns its radius */
-    double c[3];
-    sc_center(x, y, z, c);
-    mproj((float)(c[0] - sbase[0]), (float)(c[1] - sbase[1]), (float)(c[2] - sbase[2]), u, v);
+    float j[3];                            /* float from a nearby cell: no software doubles */
+    sc_jitter(x, y, z, j);
+    mproj((x - bcx) * (float)SC_CELL + j[0] - sfb[0], (y - bcy) * (float)SC_CELL + j[1] - sfb[1],
+          (z - bcz) * (float)SC_CELL + j[2] - sfb[2], u, v);
     *u = 160 + *u * A.mzoom; *v = 160 + *v * A.mzoom;
     return 9.0e6f * A.mzoom;
 }
@@ -195,6 +198,8 @@ void map_frame(void) {
         double c0[3];
         sc_center(sc_x, sc_y, sc_z, c0);
         sbase[0] = c0[0] + gal_x(cur_gal) + A.mx; sbase[1] = c0[1] + gal_y(cur_gal); sbase[2] = c0[2] + gal_z(cur_gal) + A.mz;
+        bcx = (int)floor(sbase[0] / SC_CELL + 0.5); bcy = (int)floor(sbase[1] / SC_CELL + 0.5); bcz = (int)floor(sbase[2] / SC_CELL + 0.5);
+        sfb[0] = (float)(sbase[0] - bcx * SC_CELL); sfb[1] = (float)(sbase[1] - bcy * SC_CELL); sfb[2] = (float)(sbase[2] - bcz * SC_CELL);
     }
     hsc = 0; nscl = 0;
     if (A.mzoom < ZSC) {                 /* the superclusters around the cursor */
@@ -203,8 +208,8 @@ void map_frame(void) {
         double ux = c0[0] + gal_x(cur_gal) + A.mx, uz = c0[2] + gal_z(cur_gal) + A.mz, uy = c0[1] + gal_y(cur_gal);
         int cx = (int)floor(ux / SC_CELL + 0.5), cy = (int)floor(uy / SC_CELL + 0.5), cz = (int)floor(uz / SC_CELL + 0.5);
         int rr = (int)(170.0f / A.mzoom / SC_CELL) + 1, ry;
-        if (rr > 7) rr = 7;
-        ry = rr > 2 ? 2 : rr;
+        if (rr > 18) rr = 18;
+        ry = rr > 8 ? 1 : rr > 2 ? 2 : rr;
         float best = 1e9f;
         for (int x = cx - rr; x <= cx + rr; x++)
             for (int y = cy - ry; y <= cy + ry; y++)
@@ -219,7 +224,9 @@ void map_frame(void) {
                     r *= fd; g *= fd; b *= fd;
                     float hr = rad * hk;
                     if (hr < 1.0f) hr = 1.0f;
-                    {   /* a few clumps strung along a filament, each supercluster its own shape */
+                    if (hr < 2.5f) {                                /* far out: one soft dot */
+                        haze_splat(&hz, u * hk, v * hk, hr * 0.8f, r * 1.7f, g * 1.7f, b * 1.7f);
+                    } else {   /* a few clumps strung along a filament, each supercluster its own shape */
                         rng_t q = { sc_seed_of(x, y, z) * 2654435761ull + 5 };
                         float sz = 0.6f + rng_f(&q) * 0.8f, ang = rng_f(&q) * 6.2831853f;
                         float ax = cosf(ang), ay = sinf(ang);

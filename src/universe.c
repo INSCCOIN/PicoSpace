@@ -374,13 +374,19 @@ int sc_exists(int x, int y, int z) {
     return hash4(universe_seed, x, y, z, -11) % 100 >= 33;
 }
 
-void sc_center(int x, int y, int z, double o[3]) {
-    o[0] = x * SC_CELL; o[1] = y * SC_CELL; o[2] = z * SC_CELL;
+void sc_jitter(int x, int y, int z, float j[3]) {
+    j[0] = j[1] = j[2] = 0;
     if (!x && !y && !z) return;
     rng_t r = { hash4(universe_seed, x, y, z, -10) };
-    o[0] += rng_range(&r, -1, 1) * SC_JITTER;
-    o[1] += rng_range(&r, -1, 1) * SC_JITTER;
-    o[2] += rng_range(&r, -1, 1) * SC_JITTER;
+    j[0] = rng_range(&r, -1, 1) * (float)SC_JITTER;
+    j[1] = rng_range(&r, -1, 1) * (float)SC_JITTER;
+    j[2] = rng_range(&r, -1, 1) * (float)SC_JITTER;
+}
+
+void sc_center(int x, int y, int z, double o[3]) {
+    float j[3];
+    sc_jitter(x, y, z, j);
+    o[0] = x * SC_CELL + j[0]; o[1] = y * SC_CELL + j[1]; o[2] = z * SC_CELL + j[2];
 }
 
 uint32_t gal_seed(int i) { return i ? (uint32_t)mix64(((uint64_t)sc_seed << 12) + (uint64_t)i) : sc_seed; }

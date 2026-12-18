@@ -90,7 +90,8 @@ extern int16_t sc_x, sc_y, sc_z;   /* the supercluster you are in */
 extern uint32_t sc_seed;
 uint32_t sc_seed_of(int x, int y, int z);
 int sc_exists(int x, int y, int z);                  /* about a third of the cells are voids */
-void sc_center(int x, int y, int z, double out[3]);   /* ly, in the universe frame */
+void sc_center(int x, int y, int z, double out[3]);
+void sc_jitter(int x, int y, int z, float j[3]);      /* its offset from its cell centre, ly */   /* ly, in the universe frame */
 void sc_enter(int x, int y, int z);                  /* regenerates its galaxies; keeps cur_gal unset */
 const char *sc_name(int x, int y, int z);            /* your name for it, or "Unnamed" (store.c) */
 void galaxy_enter(int i);
