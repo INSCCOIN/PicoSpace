@@ -14,7 +14,7 @@
 #include "platform.h"
 #include "rng.h"
 
-settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1 };
+settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0 };
 float focal = 160.0f / 0.70f;
 
 bookmark_t bms[MAX_BM];
@@ -139,14 +139,17 @@ static void set_line(char *l) {
     else if (!strcmp(l, "deepsky")) S.dso = v != 0;
     else if (!strcmp(l, "animate")) S.anim = v != 0;
     else if (!strcmp(l, "autoenter")) S.autoenter = v != 0;
+    else if (!strcmp(l, "galaxies")) S.ngal = v < 48 ? 48 : v > NGAL_MAX ? NGAL_MAX : (int)v;
+    else if (!strcmp(l, "pulsarflash")) S.pulsar = v != 0;
 }
 
 int settings_save(void) {
     void *f = plat_fopen("settings.txt", 1);
     if (!f) return 0;
     char b[256];
-    snprintf(b, sizeof b, "seed=%u\nfov=%d\nbrightness=%d\nglow=%d\nhud=%d\nfps=%d\ndeepsky=%d\nanimate=%d\nautoenter=%d\n",
-             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter);
+    snprintf(b, sizeof b, "seed=%u\nfov=%d\nbrightness=%d\nglow=%d\nhud=%d\nfps=%d\ndeepsky=%d\nanimate=%d\nautoenter=%d\n"
+             "galaxies=%d\npulsarflash=%d\n",
+             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter, S.ngal, S.pulsar);
     int ok = write_str(f, b);
     return plat_fclose(f) && ok;
 }
@@ -261,7 +264,7 @@ void log_visit(const star_t *s, const system_t *sys) {
 }
 
 static int find_gal(uint32_t gseed) {
-    for (int i = 0; i < NGAL; i++) if (gals[i].seed == gseed) return i;
+    for (int i = 0; i < ngal; i++) if (gals[i].seed == gseed) return i;
     return -1;
 }
 
@@ -317,8 +320,9 @@ void bookmark_del(int i) {
 
 void bookmark_go(int i) {
     bookmark_t *b = &bms[i];
-    if (b->useed != universe_seed) universe_init(b->useed);
-    if (b->gal != cur_gal && b->gal >= 0 && b->gal < NGAL) galaxy_enter(b->gal);
+    if (b->useed != universe_seed) universe_init(b->useed, S.ngal);
+    if (b->gal >= ngal) { toast("That galaxy is beyond the galaxy count setting"); return; }
+    if (b->gal != cur_gal && b->gal >= 0 && b->gal < ngal) galaxy_enter(b->gal);
     A.cam.px = b->x; A.cam.py = b->y; A.cam.pz = b->z;
     A.cam.speed = 0;
     A.has_target = 0; A.autopilot = 0;

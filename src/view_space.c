@@ -330,7 +330,7 @@ static void target_name(char *b, int n) {
 /* Crossing into another galaxy: its seed takes over, and the camera's
  * position is re-expressed in its coordinates. */
 static void galaxy_check(void) {
-    for (int i = 0; i < NGAL; i++) {
+    for (int i = 0; i < ngal; i++) {
         if (i == cur_gal) continue;
         double r[3];
         gal_rel(i, r);
@@ -573,13 +573,13 @@ static void build_nebulae(void) {
     }
     /* galaxies: a core and a tilted disc of blobs; ours too once we are far outside it */
     double cd = sqrt(A.cam.px * A.cam.px + A.cam.py * A.cam.py + A.cam.pz * A.cam.pz);
-    for (int i = 0; i < NGAL; i++) {
+    for (int i = 0; i < ngal; i++) {
         if (i == cur_gal && cd < 150000) continue;
         double rp[3];
         gal_rel(i, rp);
         float x = (float)rp[0], y = (float)rp[1], z = (float)rp[2];
         const galaxy_t *g = &gals[i];
-        float n[3] = { g->nx, g->ny, g->nz }, u[3], v[3];
+        float n[3] = { 0, 1, 0 }, u[3], v[3];       /* every disc lies in the X-Z plane */
         if (i == cur_gal) { n[0] = 0; n[1] = 1; n[2] = 0; }
         float a[3] = { fabsf(n[0]) < 0.9f ? 1.0f : 0.0f, fabsf(n[0]) < 0.9f ? 0.0f : 1.0f, 0 };
         u[0] = n[1] * a[2] - n[2] * a[1]; u[1] = n[2] * a[0] - n[0] * a[2]; u[2] = n[0] * a[1] - n[1] * a[0];
@@ -643,7 +643,7 @@ HOT static void draw_list(const cstar_t *list, int n, float cx, float cy, float 
             if (d2 < 25) gfx_circle((int)sx, (int)sy, 2, rgb565(90, 60, 140));
         } else {
             float lg = c->llum * 0.00025f - 6;
-            if (c->var && S.anim) {
+            if (c->var && S.anim && ((c->var & 7) != VAR_PULSAR || S.pulsar)) {
                 float t = now_s * vrate[c->var >> 3] + c->vph * (1 / 256.0f);
                 lg += var_dlog(c->var & 7, t - (float)(int)t);
             }
@@ -708,7 +708,7 @@ static void draw_deep_sky(void) {
         for (int i = 0; i < ndsl; i++) draw_dso(&dsl[i]);
         for (int i = 0; i < NGLOB; i++) draw_dso(&globs[i]);
     }
-    for (int i = 0; i < NGAL; i++) {                   /* galaxies can be picked too */
+    for (int i = 0; i < ngal; i++) {                   /* galaxies can be picked too */
         if (i == cur_gal) continue;
         double rp[3];
         gal_rel(i, rp);

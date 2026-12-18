@@ -7,7 +7,7 @@ In every view:
 | Key | Action |
 |---|---|
 | F5 | Screenshot, saved as `PicoSpace/shot_NNN.bmp` on the SD card |
-| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter); saved to `PicoSpace/settings.txt` |
+| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies in the universe (48–256), pulsar flashes (off by default)); saved to `PicoSpace/settings.txt` |
 
 The PicoCalc's own **<** and **>** keys (screen brightness) are not used by PicoSpace.
 

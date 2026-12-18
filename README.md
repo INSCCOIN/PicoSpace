@@ -23,7 +23,7 @@ stars and planets, and your discovery log are kept on the SD card.
   the dense core.
 
 **Universe**
-- A universe seed places 48 galaxies, up to about 9 million light-years apart. Each galaxy has its
+- A universe seed places 48 galaxies (up to 256 in the F10 settings), up to about 9 million light-years apart. Each galaxy has its
   own seed, so its own arms, names and stars.
 - Other galaxies are faint smudges in the sky. Target one and the autopilot crosses to it; at about
   80,000 ly from its centre you are inside it.
@@ -44,7 +44,7 @@ stars and planets, and your discovery log are kept on the SD card.
 - Binary companions are common, and more so for heavier stars.
 - Variable stars: Cepheids, RR Lyrae, Mira variables, eclipsing binaries, flare stars and pulsars.
   They blink in free flight with their periods compressed to a few seconds; the data sheet gives the
-  real period.
+  real period. Pulsars shine steadily unless "Pulsar flashes" is turned on in F10.
 
 **Planets**
 - Planet spacing is set from the star's mass, and the snow line decides whether rocky planets or
@@ -119,8 +119,8 @@ CalcIDE.
 | Framebuffer, 320×320 RGB565 | 200 KB |
 | Galaxy sample points | 78 KB |
 | Shared arena: star caches, Milky Way glow, planet texture and lookup tables | 164 KB |
-| Deep-sky lists, bookmarks, names, discovery log, FatFs | ~30 KB |
-| Heap left | ~19 KB |
+| Deep-sky lists, galaxies (256 max), bookmarks, names, discovery log, FatFs | ~36 KB |
+| Heap left | ~13 KB |
 
 ## Desktop build
 

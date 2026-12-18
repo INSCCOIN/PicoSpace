@@ -26,7 +26,7 @@ static inline void mproj(float dx, float dy, float dz, float *u, float *v) {
 
 /* the galaxy whose disc covers a map point, -1 for none */
 static int map_gal_at(double x, double z) {
-    for (int i = 0; i < NGAL; i++) {
+    for (int i = 0; i < ngal; i++) {
         double dx = gals[i].x - gals[cur_gal].x - x, dz = gals[i].z - gals[cur_gal].z - z;
         if (dx * dx + dz * dz < 60000.0 * 60000.0) return i;
     }
@@ -42,7 +42,7 @@ void map_key(int k) {
     case 'r': A.myaw = 0; A.mtilt = 0; break;
     case 'c': A.mx = A.cam.px; A.mz = A.cam.pz; break;
     case 'n': case 'p':                  /* the other galaxies of this universe */
-        universe_jump((cur_gal + (k == 'n' ? 1 : NGAL - 1)) % NGAL);
+        universe_jump((cur_gal + (k == 'n' ? 1 : ngal - 1)) % ngal);
         A.mx = A.cam.px; A.mz = A.cam.pz;
         break;
     case K_ENTER: {
@@ -112,7 +112,7 @@ void map_frame(void) {
     }
     /* the other galaxies, as glows, once zoomed out far enough */
     float hk = (float)MAP_HZ / SCR_W;
-    for (int i = 0; i < NGAL; i++) {
+    for (int i = 0; i < ngal; i++) {
         if (i == cur_gal) continue;
         float u, v;
         mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), (float)(gals[i].y - gals[cur_gal].y),
@@ -160,7 +160,7 @@ void map_frame(void) {
 
     gfx_shade(0, 0, SCR_W, 15);
     gfx_textf(3, 2, C_ACCENT, "%s galaxy", galaxy_name());
-    gfx_textf(SCR_W - 3 - FONT_W * 12, 2, C_DIM, "galaxy %2d/%d", cur_gal + 1, NGAL);
+    gfx_textf(SCR_W - 3 - FONT_W * 14, 2, C_DIM, "galaxy %3d/%d", cur_gal + 1, ngal);
 
     gfx_shade(0, SCR_H - 40, SCR_W, 40);
     int cg = map_gal_at(A.mx, A.mz);
@@ -175,8 +175,8 @@ void map_frame(void) {
     gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", galaxy_density(A.mx, 0, A.mz));
     gfx_text(SCR_W - 3 - FONT_W * 20, SCR_H - 13, "ENTER jump   H help", C_DIM);
     if (A.mzoom < ZGAL * 0.5f) {         /* names of the galaxies in view, where they fit */
-        int lx[NGAL], ly[NGAL], nl = 0;
-        for (int i = 0; i < NGAL; i++) {
+        int lx[NGAL_MAX], ly[NGAL_MAX], nl = 0;
+        for (int i = 0; i < ngal; i++) {
             float gu, gv;
             mproj((float)(gals[i].x - gals[cur_gal].x - A.mx), (float)(gals[i].y - gals[cur_gal].y),
                   (float)(gals[i].z - gals[cur_gal].z - A.mz), &gu, &gv);

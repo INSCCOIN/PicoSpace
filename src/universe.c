@@ -11,7 +11,8 @@
 
 uint32_t galaxy_seed;
 const char *(*name_hook)(int32_t sx, int32_t sy, int32_t sz, int idx, int body);
-galaxy_t gals[NGAL];
+galaxy_t gals[NGAL_MAX];
+int ngal = 48;
 int cur_gal;
 uint32_t universe_seed;
 gpoint_t bg_pts[NBG];
@@ -346,21 +347,21 @@ float var_dlog(int var, float t) {
 }
 
 /* ---------------- the universe ---------------- */
-void universe_init(uint32_t useed) {
+void universe_init(uint32_t useed, int count) {
     universe_seed = useed;
+    ngal = count < 1 ? 1 : count > NGAL_MAX ? NGAL_MAX : count;
     rng_t r = { mix64(useed * 104729ull + 77) };
-    for (int i = 0; i < NGAL; i++) {
+    for (int i = 0; i < ngal; i++) {           /* the same draws for each i: more galaxies only add */
         galaxy_t *g = &gals[i];
         g->seed = i ? (uint32_t)mix64(((uint64_t)useed << 8) + (uint64_t)i) : useed;
         if (i) {
             /* a few close neighbours, the rest up to ~9 Mly away */
             double d = i < 4 ? rng_range(&r, 0.35e6f, 1.2e6f) : rng_log(&r, 1.2e6f, 9e6f);
             float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
-            g->x = d * st * cosf(ph); g->y = d * ct; g->z = d * st * sinf(ph);
+            g->x = (float)(d * st * cosf(ph)); g->y = (float)(d * ct); g->z = (float)(d * st * sinf(ph));
         } else g->x = g->y = g->z = 0;
         float ct = rng_range(&r, -1, 1), ph = rng_f(&r) * 6.2831853f, st = sqrtf(1 - ct * ct);
         (void)st; (void)ph; (void)ct;      /* every disc lies in the shared X-Z plane, as its own model does */
-        g->nx = 0; g->ny = 1; g->nz = 0;
         float warm = rng_f(&r);
         g->r = (uint8_t)(200 + 55 * warm); g->g = (uint8_t)(200 + 20 * warm); g->b = (uint8_t)(255 - 70 * warm);
         make_name(mix64(g->seed + 999), g->name, 12);

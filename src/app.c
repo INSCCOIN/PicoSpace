@@ -26,7 +26,7 @@ void app_init(uint32_t seed) {
     store_load();
     if (seed) S.seed = seed;
     settings_apply();
-    universe_init(S.seed);
+    universe_init(S.seed, S.ngal);
     /* start in the disc, about half way out, looking toward the core */
     A.cam.px = 26000.0; A.cam.py = 20.0; A.cam.pz = 300.0;
     A.cam.fw[0] = -1; A.cam.fw[1] = 0; A.cam.fw[2] = 0;
@@ -53,7 +53,9 @@ void app_set_view(int v) {
 /* ---------------- settings (F10) ---------------- */
 static int set_on, set_sel;
 static uint32_t set_seed0;
-#define NSET 9
+static int set_ngal0;
+#define NSET 11
+static const int GAL_STEPS[] = { 48, 96, 128, 192, 256 };
 
 static void settings_key(int k) {
     int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -70,14 +72,27 @@ static void settings_key(int k) {
         case 6: S.dso = !S.dso; break;
         case 7: S.anim = !S.anim; break;
         case 8: S.autoenter = !S.autoenter; break;
+        case 9: {
+            int i = 0;
+            while (i < 4 && GAL_STEPS[i] < S.ngal) i++;
+            i += d;
+            S.ngal = GAL_STEPS[i < 0 ? 0 : i > 4 ? 4 : i];
+            break;
+        }
+        case 10: S.pulsar = !S.pulsar; break;
         }
     settings_apply();
     if (k == K_ESC || k == K_F10) {
         set_on = 0;
         if (S.seed != set_seed0) {
-            universe_init(S.seed);
+            universe_init(S.seed, S.ngal);
             universe_jump(0);
             app_set_view(V_SPACE);
+        } else if (S.ngal != set_ngal0) {            /* same universe, more or fewer galaxies */
+            int g = cur_gal;
+            universe_init(S.seed, S.ngal);
+            if (g < ngal) galaxy_enter(g);
+            else { universe_jump(0); app_set_view(V_SPACE); }
         }
         if (!settings_save()) toast("No SD card: settings not saved");
     }
@@ -95,9 +110,12 @@ static void settings_draw(void) {
     snprintf(v[6], 16, "%s", ON[S.dso]);
     snprintf(v[7], 16, "%s", ON[S.anim]);
     snprintf(v[8], 16, "%s", ON[S.autoenter]);
+    snprintf(v[9], 16, "%d", S.ngal);
+    snprintf(v[10], 16, "%s", ON[S.pulsar]);
     static const char *const L[NSET] = { "Universe seed", "Field of view", "Star brightness", "Milky Way glow",
                                          "HUD", "Frame rate", "Deep-sky objects", "Variable stars blink",
-                                         "Enter system on arrival" };
+                                         "Enter system on arrival", "Galaxies in universe",
+                                         "Pulsar flashes" };
     int w = 270, h = 40 + NSET * 14 + 16, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
     gfx_fill(x, y, w, h, C_BLACK);
     gfx_line(x, y, x + w - 1, y, C_ACCENT);
@@ -129,7 +147,7 @@ void app_frame(void) {
     while ((k = plat_key()) >= 0) {
         if (k == K_F5) { shot = 1; continue; }
         if (input_active()) { input_key(k); continue; }
-        if (k == K_F10 && !set_on) { set_on = 1; set_seed0 = S.seed; continue; }
+        if (k == K_F10 && !set_on) { set_on = 1; set_seed0 = S.seed; set_ngal0 = S.ngal; continue; }
         if (set_on) { settings_key(k); continue; }
         if (k >= 'A' && k <= 'Z') k += 32;              /* commands ignore shift */
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }

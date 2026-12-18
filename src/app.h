@@ -56,6 +56,8 @@ typedef struct {
     int bright;                    /* star brightness, quarter magnitudes -8..8 */
     int glow;                      /* Milky Way glow, percent */
     int hud, fps, dso, anim, autoenter;
+    int ngal;                      /* galaxies in the universe: 48..256 */
+    int pulsar;                    /* pulsars flash (off: they shine steadily) */
 } settings_t;
 extern settings_t S;
 extern float focal;                /* from the field of view */
