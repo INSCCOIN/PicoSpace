@@ -65,6 +65,9 @@ The bottom line shows your speed and the time to reach the target (ETA).
 | Arrows | Move the cursor |
 | Z / X (or = / -) | Zoom in / out; hold to keep zooming. Zooms out to about 24 million ly, showing the neighbouring galaxies |
 | + / _ (Shift) | Zoom ×5 / ÷5 |
+| Q / E | Rotate the map (yaw) |
+| W / S | Tilt the map, down to nearly edge-on |
+| R | Reset rotation and tilt |
 | C | Centre on your position |
 | ENTER | Jump to the cursor (on another galaxy: you arrive inside it) |
 | N / P | Jump to the next / previous galaxy of this universe |

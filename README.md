@@ -74,7 +74,7 @@ Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md)
 | Free flight | Arrows: turn · Q/E: roll · =/-: faster/slower · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · B: bookmark · N: name star · J: journal · G: galaxy map |
 | Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · N: name · B: bookmark · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
-| Galaxy map | Arrows: move cursor · Z/X: zoom · C: centre on you · ENTER: jump · N/P: next/previous galaxy · ESC: back |
+| Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump · N/P: next/previous galaxy · ESC: back |
 | Everywhere | F5: screenshot · F10: settings · H: help · P: frame timing |
 
 ## SD card

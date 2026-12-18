@@ -44,6 +44,7 @@ typedef struct {
     /* galaxy map */
     double mx, mz;
     float mzoom;
+    float myaw, mtilt;             /* map rotation and tilt, radians */
 } app_t;
 
 extern app_t A;
