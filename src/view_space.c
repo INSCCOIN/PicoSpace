@@ -462,8 +462,8 @@ void space_key(int k) {
     }
     case K_ESC: A.has_target = 0; A.autopilot = 0; break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
-    case '=': speed_mul(2); break;                /* holding it keeps accelerating */
-    case '-': speed_mul(0.5); break;
+    case 'w': speed_mul(2); break;                /* holding it keeps accelerating */
+    case 's': speed_mul(0.5); break;
     case '+': speed_mul(10); break;               /* shift: coarse steps */
     case '_': speed_mul(0.1); break;
     case 'b': {
@@ -523,15 +523,20 @@ static void update(float dt) {
     }
     if (plat_held('q')) roll(-turn);
     if (plat_held('e')) roll(turn);
-    if (dt > 0 && plat_held('=')) {
+    if (dt > 0 && plat_held('w')) {
         A.autopilot = 0;
         A.cam.speed = (A.cam.speed < 1e-7 ? 1e-7 : A.cam.speed) * pow(5.0, dt);
         if (A.cam.speed > MAX_SPEED) A.cam.speed = MAX_SPEED;
     }
-    if (dt > 0 && plat_held('-')) {
+    if (dt > 0 && plat_held('s')) {
         A.autopilot = 0;
         A.cam.speed /= pow(5.0, dt);
         if (A.cam.speed < 1e-7) A.cam.speed = 0;
+    }
+    if (plat_held('a') || plat_held('d')) {        /* strafe sideways at the flight speed */
+        double v = (A.cam.speed > 0.002 ? A.cam.speed : 0.002) * dt * (plat_held('d') ? 1 : -1);
+        A.cam.px += A.cam.rt[0] * v; A.cam.py += A.cam.rt[1] * v; A.cam.pz += A.cam.rt[2] * v;
+        manual = 1;
     }
     if (manual) A.autopilot = 0;
 
@@ -1001,7 +1006,8 @@ static void draw_hud(void) {
 static const char *const HELP[] = {
     "FREE FLIGHT",
     "Arrows    turn          Q/E  roll",
-    "= / -     faster / slower (hold)",
+    "W / S     faster / slower (hold)",
+    "A / D     strafe left / right",
     "+ / _     x10 / /10 (shift)",
     "Space     stop",
     "TAB       target nearest stars",

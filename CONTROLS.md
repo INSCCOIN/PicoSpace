@@ -30,7 +30,8 @@ corrections (turning, panning the map, zooming a system) are easy.
 |---|---|
 | Arrows | Turn (yaw and pitch) |
 | Q / E | Roll left / right |
-| = / - | Faster / slower: a tap doubles or halves; hold to keep changing |
+| W / S | Faster / slower: a tap doubles or halves; hold to keep changing |
+| A / D | Strafe left / right |
 | + / _ (Shift) | Coarse steps: ×10 / ÷10 |
 | Space | Stop |
 | TAB | Target the nearest stars (press again for the next one) |
