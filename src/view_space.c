@@ -353,6 +353,7 @@ static void sc_check(void) {
     for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
         int x = (int)floor(u[0] / SC_CELL + 0.5) + dx, y = (int)floor(u[1] / SC_CELL + 0.5) + dy,
             z = (int)floor(u[2] / SC_CELL + 0.5) + dz;
+        if (!sc_exists(x, y, z)) continue;
         sc_center(x, y, z, c);
         double d = (u[0] - c[0]) * (u[0] - c[0]) + (u[1] - c[1]) * (u[1] - c[1]) + (u[2] - c[2]) * (u[2] - c[2]);
         if (d < best) { best = d; bx = x; by = y; bz = z; }
@@ -641,6 +642,7 @@ static void build_nebulae(void) {
             int n = 0;
             for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++) {
                 if (!x && !y && !z) continue;
+                if (!sc_exists(sc_x + x, sc_y + y, sc_z + z)) { nc[n][0] = INT16_MIN; nhue[n++] = 0; continue; }
                 sc_center(sc_x + x, sc_y + y, sc_z + z, c);
                 for (int k = 0; k < 3; k++) nc[n][k] = (int16_t)((c[k] - c0[k]) / 1e4);
                 nhue[n++] = (uint8_t)sc_seed_of(sc_x + x, sc_y + y, sc_z + z);
@@ -648,6 +650,7 @@ static void build_nebulae(void) {
         }
         const float k = 1e4f / (float)GAL_UNIT;
         for (int i = 0; i < 124; i++) {
+            if (nc[i][0] == INT16_MIN) continue;            /* a void */
             float sx, sy, dep;
             if (!project((nc[i][0] * k - gbase[0]) * (float)GAL_UNIT, (nc[i][1] * k - gbase[1]) * (float)GAL_UNIT,
                          (nc[i][2] * k - gbase[2]) * (float)GAL_UNIT, &sx, &sy, &dep)) continue;

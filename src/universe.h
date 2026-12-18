@@ -85,10 +85,11 @@ void universe_init(uint32_t useed, int count);                /* home superclust
  * the galaxies above (a cube ~19 Mly across); only the one you are in is
  * kept in memory. Supercluster (0,0,0) is home and is centred on 0,0,0. */
 #define SC_CELL   50.0e6
-#define SC_JITTER 16.0e6
+#define SC_JITTER 20.0e6
 extern int16_t sc_x, sc_y, sc_z;   /* the supercluster you are in */
 extern uint32_t sc_seed;
 uint32_t sc_seed_of(int x, int y, int z);
+int sc_exists(int x, int y, int z);                  /* about a third of the cells are voids */
 void sc_center(int x, int y, int z, double out[3]);   /* ly, in the universe frame */
 void sc_enter(int x, int y, int z);                  /* regenerates its galaxies; keeps cur_gal unset */
 const char *sc_name(int x, int y, int z);            /* your name for it, or "Unnamed" (store.c) */

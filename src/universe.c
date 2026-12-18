@@ -369,6 +369,11 @@ uint32_t sc_seed_of(int x, int y, int z) {
     return (uint32_t)hash4(universe_seed, x, y, z, -9);
 }
 
+int sc_exists(int x, int y, int z) {
+    if (!x && !y && !z) return 1;
+    return hash4(universe_seed, x, y, z, -11) % 100 >= 33;
+}
+
 void sc_center(int x, int y, int z, double o[3]) {
     o[0] = x * SC_CELL; o[1] = y * SC_CELL; o[2] = z * SC_CELL;
     if (!x && !y && !z) return;

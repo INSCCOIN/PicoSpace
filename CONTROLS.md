@@ -66,7 +66,7 @@ The bottom line shows your speed and the time to reach the target (ETA).
 | Key | Action |
 |---|---|
 | Arrows | Move the cursor |
-| Z / X (or = / -) | Zoom in / out; hold to keep zooming. Zooms out to about 600 million ly: past about 40 Mly the superclusters show |
+| Z / X (or = / -) | Zoom in / out; hold to keep zooming. Zooms out to 400 million ly across: past about 40 Mly the superclusters show |
 | + / _ (Shift) | Zoom ×5 / ÷5 |
 | Q / E | Rotate the map (yaw) |
 | W / S | Tilt the map, down to nearly edge-on |

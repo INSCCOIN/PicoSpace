@@ -6,9 +6,10 @@
 #include "app.h"
 #include "gfx.h"
 #include "platform.h"
+#include "rng.h"
 
 #define MAP_HZ 160
-#define ZMIN (300.0f / 6.0e8f)            /* out across many superclusters */
+#define ZMIN (320.0f / 4.0e8f)            /* out across many superclusters */
 #define ZSC  (300.0f / 40.0e6f)           /* below this, superclusters show */
 #define ZGAL (300.0f / 130000.0f)           /* below this the home galaxy stops brightening */
 #define ZMAX (320.0f / 1500.0f)
@@ -203,26 +204,50 @@ void map_frame(void) {
         int cx = (int)floor(ux / SC_CELL + 0.5), cy = (int)floor(uy / SC_CELL + 0.5), cz = (int)floor(uz / SC_CELL + 0.5);
         int rr = (int)(170.0f / A.mzoom / SC_CELL) + 1, ry;
         if (rr > 7) rr = 7;
-        ry = rr > 3 ? 3 : rr;
+        ry = rr > 2 ? 2 : rr;
         float best = 1e9f;
         for (int x = cx - rr; x <= cx + rr; x++)
             for (int y = cy - ry; y <= cy + ry; y++)
                 for (int z = cz - rr; z <= cz + rr; z++) {
+                    if (!sc_exists(x, y, z)) continue;
                     float u, v, rad = scu(x, y, z, &u, &v), r, g, b;
                     if (u < -rad - 8 || v < -rad - 8 || u > SCR_W + rad + 8 || v > SCR_H + rad + 8) continue;
-                    float fd = ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz)) / ((rr + 0.5f) * (rr + 0.5f));
+                    float fd = ((x - cx) * (x - cx) + 6 * (y - cy) * (y - cy) + (z - cz) * (z - cz)) / ((rr + 0.5f) * (rr + 0.5f));
                     if (fd >= 1) continue;                          /* a soft round edge, not a box */
                     sc_color(x, y, z, &r, &g, &b);
                     fd = 1 - fd * fd;
                     r *= fd; g *= fd; b *= fd;
                     float hr = rad * hk;
                     if (hr < 1.0f) hr = 1.0f;
-                    haze_splat(&hz, u * hk, v * hk, hr > 80 ? 80 : hr, r * 0.55f, g * 0.55f, b * 0.55f);
-                    haze_splat(&hz, u * hk, v * hk, hr * 0.35f, r * 0.9f, g * 0.9f, b * 0.9f);
-                    if (nscl < NSCL && u > 0 && u < SCR_W - 40 && v > 18 && v < SCR_H - 54 &&
-                        (u - 160) * (u - 160) + (v - 160) * (v - 160) < 110 * 110) {
-                        int16_t *L = scl[nscl++];
+                    {   /* a few clumps strung along a filament, each supercluster its own shape */
+                        rng_t q = { sc_seed_of(x, y, z) * 2654435761ull + 5 };
+                        float sz = 0.6f + rng_f(&q) * 0.8f, ang = rng_f(&q) * 6.2831853f;
+                        float ax = cosf(ang), ay = sinf(ang);
+                        int nk = 3 + (int)(rng_f(&q) * 4);
+                        for (int c = 0; c < nk; c++) {
+                            float t = (c - (nk - 1) * 0.5f) * 0.45f * sz;
+                            float ox = (ax * t + rng_normal(&q) * 0.22f * sz) * hr, oy = (ay * t + rng_normal(&q) * 0.22f * sz) * hr;
+                            float cr = hr * sz * (0.35f + rng_f(&q) * 0.35f);
+                            if (cr < 0.8f) cr = 0.8f;
+                            float br = 0.45f + rng_f(&q) * 0.5f;
+                            haze_splat(&hz, u * hk + ox, v * hk + oy, cr > 60 ? 60 : cr, r * br, g * br, b * br);
+                        }
+                        haze_splat(&hz, u * hk, v * hk, hr * 0.15f * sz + 0.5f, r * 0.8f, g * 0.8f, b * 0.8f);
+                    }
+                    float ld = (u - 160) * (u - 160) + (v - 160) * (v - 160);
+                    if (u > 0 && u < SCR_W - 40 && v > 18 && v < SCR_H - 54 && ld < 130 * 130) {
+                        int slot = nscl < NSCL ? nscl++ : -1;
+                        if (slot < 0) {                     /* full: replace the farthest if this is nearer */
+                            float far = ld;
+                            for (int j = 0; j < NSCL; j++) {
+                                float dj = (scl[j][3] - 160) * (scl[j][3] - 160) + (scl[j][4] - 160) * (scl[j][4] - 160);
+                                if (dj > far) { far = dj; slot = j; }
+                            }
+                        }
+                        if (slot >= 0) {
+                        int16_t *L = scl[slot];
                         L[0] = (int16_t)x; L[1] = (int16_t)y; L[2] = (int16_t)z; L[3] = (int16_t)u; L[4] = (int16_t)v;
+                        }
                     }
                     float ex = u - 160, ey = v - 160, e = ex * ex + ey * ey, pick = rad > 10 ? rad * 0.7f : 10;
                     if (e < pick * pick && e < best && (A.mzoom < ZSC * 0.5f || x != sc_x || y != sc_y || z != sc_z)) {

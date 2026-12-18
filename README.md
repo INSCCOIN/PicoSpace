@@ -27,8 +27,8 @@ stars and planets, and your discovery log are kept on the SD card.
   19 million light-years across. Each sits in its own 1.15 Mly cell of a shuffled grid, so they are
   spread evenly with no clumping, and no two are closer than about 230,000 ly. Each galaxy has its
   own seed, so its own arms, names and stars.
-- The universe is a lattice of superclusters, roughly 50 million ly apart (each nudged at random
-  by up to 16 Mly), and it goes on without end. Each supercluster has its own seed and its own
+- The universe is full of superclusters scattered at random, about 50 million ly apart on average, with
+  voids between them, and it goes on without end. Each supercluster has its own seed and its own
   galaxies; the one you start in is the original universe. Only the supercluster you are in is
   held in memory, so there is no limit on how many there are.
 - Galaxies and superclusters get names made from their seeds (nothing stored), and you can rename
