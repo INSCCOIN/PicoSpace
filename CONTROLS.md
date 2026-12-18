@@ -7,7 +7,7 @@ In every view:
 | Key | Action |
 |---|---|
 | F5 | Screenshot, saved as `data/shot_NNN.bmp` beside the program |
-| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies per supercluster (48–4096), pulsar flashes (off by default), galaxy names on the map); saved to `data/settings.txt` |
+| F10 | Settings (universe seed, field of view, star brightness, glow, HUD, frame rate, deep-sky objects, blinking, auto-enter, galaxies per supercluster (48–4096), pulsar flashes (off by default), galaxy names on the map, mouse sensitivity, invert mouse Y, interface scale (auto or 1–4×), fullscreen, crosshair); click a row to step it up, right-click to step it down; saved to `data/settings.txt` |
 | F11 | Fullscreen on / off |
 
 The window can be resized to any shape. Text and panels scale with the window height.
@@ -36,7 +36,8 @@ corrections (turning, panning the map, zooming a system) are easy.
 | Space | Stop |
 | TAB | Target the nearest stars (press again for the next one) |
 | ENTER | Fly to what is under the reticle (a star, cluster, nebula or another galaxy) or to the target (autopilot); enter a star's system when close |
-| ESC | Clear the target and cancel the autopilot |
+| X / BACKSPACE | Clear the target and cancel the autopilot |
+| ESC | Game menu (pauses): Resume, Settings, Journal, Galaxy map, Save and main menu, Save and quit |
 | B | Bookmark this place (you can edit the name) |
 | N | Name the targeted star or galaxy; with nothing targeted, the galaxy you are in |
 | J | Journal: bookmarks and discoveries |

@@ -460,7 +460,7 @@ void space_key(int k) {
         }
         break;
     }
-    case K_ESC: A.has_target = 0; A.autopilot = 0; break;
+    case K_BS: case 'x': A.has_target = 0; A.autopilot = 0; break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
     case 'w': speed_mul(2); break;                /* holding it keeps accelerating */
     case 's': speed_mul(0.5); break;
@@ -508,9 +508,10 @@ static void update(float dt) {
     {   /* mouse: hold the right button to look around, the wheel sets the speed */
         int mx, my, dx, dy, b = plat_mouse(&mx, &my);
         plat_mouse_delta(&dx, &dy);
+        if (app_modal()) b = 0, dx = dy = 0;
         if (b & 2) {
             plat_mouse_look(1);
-            if (dx || dy) { yaw(dx * 0.0025f * 70.0f / S.fov); pitch(-dy * 0.0025f * 70.0f / S.fov); manual = 1; }
+            if (dx || dy) { float ms = 0.0025f * S.msens / 100.0f * 70.0f / S.fov; yaw(dx * ms); pitch((S.minvert ? dy : -dy) * ms); manual = 1; }
         } else {
             plat_mouse_look(0);
             if (dx || dy) mouse_t = plat_ms();
@@ -927,8 +928,10 @@ static void draw_hud(void) {
     gfx_textf(SCR_W - 3 - FONT_W * (int)(strlen(buf) + 5), 2, C_DIM, "core %s", buf);
 
     /* reticle */
-    gfx_line(CX - 8, CY, CX - 4, CY, C_DIM); gfx_line(CX + 4, CY, CX + 8, CY, C_DIM);
-    gfx_line(CX, CY - 8, CX, CY - 4, C_DIM); gfx_line(CX, CY + 4, CX, CY + 8, C_DIM);
+    if (S.crosshair) {
+        gfx_line(CX - 8, CY, CX - 4, CY, C_DIM); gfx_line(CX + 4, CY, CX + 8, CY, C_DIM);
+        gfx_line(CX, CY - 8, CX, CY - 4, C_DIM); gfx_line(CX, CY + 4, CX, CY + 8, C_DIM);
+    }
 
     int ustar = under >= 0 && (under_kind == U_NEAR || under_kind == U_FAR);
     if (!A.has_target && under >= 0) {
@@ -1012,7 +1015,8 @@ static const char *const HELP[] = {
     "Space     stop",
     "TAB       target nearest stars",
     "ENTER     fly to target / enter system",
-    "ESC       clear target",
+    "X / Bksp  clear target",
+    "ESC       game menu",
     "B         bookmark   N  name star",
     "J         journal    G  galaxy map",
     "F5 screenshot  F10 settings",

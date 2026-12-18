@@ -88,11 +88,12 @@ Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md)
 
 | View | Keys |
 |---|---|
-| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · A/D: strafe · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · ESC: clear target · B: bookmark · N: name star or galaxy · J: journal · G: galaxy map |
+| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · A/D: strafe · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · X/Backspace: clear target · ESC: game menu · B: bookmark · N: name star or galaxy · J: journal · G: galaxy map |
 | Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · N: name · B: bookmark · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
 | Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump (on a supercluster: go there) · N: name the galaxy or supercluster · ESC: back |
 | Mouse | Flight: right-drag looks, wheel sets speed, click targets · Map: drag pans, wheel zooms, right-drag turns, double-click jumps · System: click selects, double-click opens, wheel zooms |
+| Menus | The title menu opens at start: Continue, New journey, Settings, Quit. ESC in flight pauses with Resume, Settings, Journal, Galaxy map, Save and main menu, Save and quit. Arrows or the mouse choose, ENTER or a click selects |
 | Everywhere | F5: screenshot · F10: settings · F11: fullscreen · H: help · P: frame timing |
 
 ## Saved files
@@ -102,6 +103,7 @@ PicoSpace keeps its files in a `data` folder beside the program, created on firs
 | File | Contents |
 |---|---|
 | `settings.txt` | F10 settings, as `key=value` lines |
+| `resume.txt` | Where you were, for Continue on the title menu (written on Save and quit) |
 | `bookmarks.txt` | One bookmark a line: `S x y z` (supercluster), universe seed, galaxy, position, name |
 | `names.txt` | Your names for stars, planets, galaxies and superclusters |
 | `log.txt` | Every system you have entered, with its star, planets and any life found (lines from outside the home supercluster start with `S x y z`) |

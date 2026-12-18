@@ -59,10 +59,14 @@ typedef struct {
     int ngal;                      /* galaxies in the universe: 48..512 */
     int pulsar;                    /* pulsars flash (off: they shine steadily) */
     int gnames;                    /* galaxy names on the map */
+    int msens, minvert;            /* mouse look: percent, invert Y */
+    int uiscale;                   /* 0 auto, 1..4 */
+    int fullscreen, crosshair;
 } settings_t;
 extern settings_t S;
 extern float focal;                /* from the field of view */
 void settings_apply(void);
+int  settings_save(void);
 
 /* saved to disk: bookmarks, names, the discovery log, screenshots */
 typedef struct {
@@ -104,6 +108,11 @@ float dpad(int key);               /* an arrow's speed: slow when tapped, full w
 
 void app_init(uint32_t seed);
 void app_frame(void);
+void app_main_menu(void);          /* show the title menu (the interactive start) */
+void app_quit(void);
+int  app_modal(void);              /* a menu or box has the input */               /* save where you are and leave */
+void resume_save(void);
+int  resume_load(void);
 void app_set_view(int v);
 
 void space_enter(void);

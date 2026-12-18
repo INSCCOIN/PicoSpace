@@ -4,6 +4,7 @@
 #include "platform.h"
 
 extern uint16_t *fb;
+extern int ui_force;               /* UI scale setting, 0 auto */
 void gfx_resize(int w, int h);             /* the window changed size */
 static inline void gfx_full(void) { gfx_ui = 0; }   /* draw at full resolution */
 static inline void gfx_uimode(void) { gfx_ui = 1; } /* draw in UI space */

@@ -7,14 +7,16 @@
 #include "font6x12.h"
 
 uint16_t *fb;
-int scr_w = 320, scr_h = 320, ui_s = 1, gfx_ui = 1;
+int scr_w = 320, scr_h = 320, ui_s = 1, gfx_ui = 1, ui_force;
 static size_t fb_cap;
 
 void gfx_resize(int w, int h) {
     if (w < 320) w = 320;
     if (h < 240) h = 240;
     scr_w = w; scr_h = h;
-    ui_s = h / 360 > 1 ? h / 360 : 1;                  /* text about as tall, relative to the screen, as on the PicoCalc */
+    ui_s = h / 360 > 1 ? h / 360 : 1;
+    if (ui_force > 0) ui_s = ui_force;
+    while (ui_s > 1 && (w / ui_s < 320 || h / ui_s < 240)) ui_s--;                  /* text about as tall, relative to the screen, as on the PicoCalc */
     size_t n = (size_t)w * h;
     if (n > fb_cap) { free(fb); fb = calloc(n, 2); fb_cap = n; }
 }

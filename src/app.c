@@ -68,15 +68,24 @@ float dpad(int key) {
 }
 
 /* ---------------- settings (F10) ---------------- */
-static int set_on, set_sel;
+static int set_on, set_sel, set_x, set_y, set_w;
 static uint32_t set_seed0;
 static int set_ngal0;
-#define NSET 12
+#define NSET 17
 static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 };
 #define NSTEPS 13
 
 static void settings_key(int k) {
     int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
+    if (k == K_CLICK || k == K_RCLICK) {           /* click a row: left steps up, right steps down */
+        int mx, my;
+        plat_mouse(&mx, &my);
+        mx /= ui_s; my /= ui_s;
+        int i = (my - set_y + 1) / 14;
+        if (mx < set_x || mx >= set_x + set_w || my < set_y - 1 || i < 0 || i >= NSET) return;
+        set_sel = i;
+        d = k == K_CLICK ? 1 : -1;
+    }
     if (k == K_UP) set_sel = (set_sel + NSET - 1) % NSET;
     if (k == K_DOWN) set_sel = (set_sel + 1) % NSET;
     if (k == K_ENTER || k == ' ') d = 1;
@@ -99,6 +108,11 @@ static void settings_key(int k) {
         }
         case 10: S.pulsar = !S.pulsar; break;
         case 11: S.gnames = !S.gnames; break;
+        case 12: S.msens += 10 * d; if (S.msens < 10) S.msens = 10; if (S.msens > 400) S.msens = 400; break;
+        case 13: S.minvert = !S.minvert; break;
+        case 14: S.uiscale = (S.uiscale + d + 5) % 5; break;
+        case 15: S.fullscreen = !S.fullscreen; break;
+        case 16: S.crosshair = !S.crosshair; break;
         }
     settings_apply();
     if (k == K_ESC || k == K_F10) {
@@ -133,11 +147,20 @@ static void settings_draw(void) {
     snprintf(v[9], 16, "%d", S.ngal);
     snprintf(v[10], 16, "%s", ON[S.pulsar]);
     snprintf(v[11], 16, "%s", ON[S.gnames]);
+    snprintf(v[12], 16, "%d%%", S.msens);
+    snprintf(v[13], 16, "%s", ON[S.minvert]);
+    if (S.uiscale) snprintf(v[14], 16, "%dx", S.uiscale); else snprintf(v[14], 16, "auto (%dx)", ui_s);
+    snprintf(v[15], 16, "%s", ON[S.fullscreen]);
+    snprintf(v[16], 16, "%s", ON[S.crosshair]);
     static const char *const L[NSET] = { "Universe seed", "Field of view", "Star brightness", "Milky Way glow",
                                          "HUD", "Frame rate", "Deep-sky objects", "Variable stars blink",
                                          "Enter system on arrival", "Galaxies in universe",
-                                         "Pulsar flashes", "Galaxy names on map" };
+                                         "Pulsar flashes", "Galaxy names on map",
+                                         "Mouse sensitivity", "Invert mouse Y", "Interface scale",
+                                         "Fullscreen (F11)", "Crosshair" };
     int w = 270, h = 40 + NSET * 14 + 16, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
+    if (y < 0) y = 0;
+    set_x = x; set_y = y + 26; set_w = w;
     gfx_fill(x, y, w, h, C_BLACK);
     gfx_line(x, y, x + w - 1, y, C_ACCENT);
     gfx_line(x, y + h - 1, x + w - 1, y + h - 1, C_ACCENT);
@@ -148,8 +171,119 @@ static void settings_draw(void) {
         gfx_text(x + 10, yy, L[i], i == set_sel ? C_TEXT : C_DIM);
         gfx_text(x + w - 10 - FONT_W * (int)strlen(v[i]), yy, v[i], i == set_sel ? C_ACCENT : C_TEXT);
     }
-    gfx_text(x + 8, y + h - 16, S.seed != set_seed0 ? "New seed: a new universe on close" : "Arrows change   ESC/F10 save",
+    gfx_text(x + 8, y + h - 16, S.seed != set_seed0 ? "New seed: a new universe on close" : "Arrows/click change  ESC save",
              S.seed != set_seed0 ? C_WARN : C_DIM);
+}
+
+/* ---------------- the title menu and the game menu (ESC) ---------------- */
+enum { M_NONE, M_MAIN, M_PAUSE };
+static int menu, menu_sel, has_resume;
+static int menu_x, menu_y, menu_w;
+#define MROW 20
+static const char *const MAIN_ITEMS[] = { "Continue", "New journey", "Settings", "Quit" };
+static const char *const PAUSE_ITEMS[] = { "Resume", "Settings", "Journal", "Galaxy map", "Save and main menu", "Save and quit" };
+static int menu_n(void) { return menu == M_MAIN ? 4 : 6; }
+static const char *menu_item(int i) { return menu == M_MAIN ? MAIN_ITEMS[i] : PAUSE_ITEMS[i]; }
+static int menu_ok(int i) { return !(menu == M_MAIN && i == 0 && !has_resume); }
+
+static void open_settings(void) { set_on = 1; set_seed0 = S.seed; set_ngal0 = S.ngal; }
+
+int app_modal(void) { return set_on || menu || input_active(); }
+
+void app_main_menu(void) {
+    void *f = plat_fopen("resume.txt", 0);
+    has_resume = f != NULL;
+    if (f) plat_fclose(f);
+    menu = M_MAIN;
+    menu_sel = has_resume ? 0 : 1;
+    A.help = 0;
+    app_set_view(V_SPACE);
+}
+
+void app_quit(void) {
+    if (menu != M_MAIN) resume_save();
+    settings_save();
+    plat_exit();
+}
+
+static void menu_pick(int i) {
+    if (!menu_ok(i)) return;
+    if (menu == M_MAIN) {
+        switch (i) {
+        case 0: menu = M_NONE; if (!resume_load()) toast("Could not read the saved position"); break;
+        case 1: menu = M_NONE; A.cam.speed = 0; toast("A new journey in the %s galaxy", gal_name(cur_gal)); break;
+        case 2: open_settings(); break;
+        case 3: app_quit(); break;
+        }
+    } else {
+        switch (i) {
+        case 0: menu = M_NONE; break;
+        case 1: open_settings(); break;
+        case 2: menu = M_NONE; app_set_view(V_JOURNAL); break;
+        case 3: menu = M_NONE; app_set_view(V_MAP); break;
+        case 4: resume_save(); app_main_menu(); break;
+        case 5: app_quit(); break;
+        }
+    }
+}
+
+static int menu_hit(void) {
+    int mx, my;
+    plat_mouse(&mx, &my);
+    mx /= ui_s; my /= ui_s;
+    if (mx < menu_x || mx >= menu_x + menu_w || my < menu_y) return -1;
+    int i = (my - menu_y) / MROW;
+    return i < menu_n() ? i : -1;
+}
+
+static void menu_key(int k) {
+    int n = menu_n();
+    if (k == K_UP || k == 'w') do menu_sel = (menu_sel + n - 1) % n; while (!menu_ok(menu_sel));
+    else if (k == K_DOWN || k == 's') do menu_sel = (menu_sel + 1) % n; while (!menu_ok(menu_sel));
+    else if (k == K_ENTER || k == ' ') menu_pick(menu_sel);
+    else if (k == K_CLICK) { int i = menu_hit(); if (i >= 0) { menu_sel = i; menu_pick(i); } }
+    else if (k == K_ESC && menu == M_PAUSE) menu = M_NONE;
+}
+
+static void menu_draw(void) {
+    int n = menu_n();
+    static int mx0 = -1, my0 = -1;
+    int mx, my;
+    plat_mouse(&mx, &my);
+    if (mx != mx0 || my != my0) {                  /* the pointer highlights what it is over */
+        mx0 = mx; my0 = my;
+        int i = menu_hit();
+        if (i >= 0 && menu_ok(i)) menu_sel = i;
+    }
+    menu_w = 200;
+    menu_x = (SCR_W - menu_w) / 2;
+    if (menu == M_MAIN) {
+        gfx_shade(0, 0, SCR_W, SCR_H);
+        static const char *T = "P I C O S P A C E";
+        int tw = (int)strlen(T) * FONT_W;
+        gfx_text(CX - tw / 2, SCR_H / 4, T, C_ACCENT);
+        static const char *U = "a procedural universe";
+        gfx_text(CX - (int)strlen(U) * FONT_W / 2, SCR_H / 4 + 18, U, C_DIM);
+        menu_y = SCR_H / 2 - 10;
+    } else {
+        int h = 30 + n * MROW + 8;
+        int y = (SCR_H - h) / 2;
+        gfx_shade(0, 0, SCR_W, SCR_H);
+        gfx_fill(menu_x - 10, y, menu_w + 20, h, C_BLACK);
+        gfx_line(menu_x - 10, y, menu_x + menu_w + 9, y, C_ACCENT);
+        gfx_line(menu_x - 10, y + h - 1, menu_x + menu_w + 9, y + h - 1, C_ACCENT);
+        gfx_text(CX - 3 * FONT_W, y + 8, "PAUSED", C_ACCENT);
+        menu_y = y + 30;
+    }
+    for (int i = 0; i < n; i++) {
+        int yy = menu_y + i * MROW;
+        const char *s = menu_item(i);
+        if (i == menu_sel) gfx_fill(menu_x, yy, menu_w, MROW - 4, rgb565(25, 45, 70));
+        gfx_text(CX - (int)strlen(s) * FONT_W / 2, yy + (MROW - 4 - FONT_H) / 2 + 1, s,
+                 !menu_ok(i) ? rgb565(60, 60, 70) : i == menu_sel ? C_TEXT : C_DIM);
+    }
+    if (menu == M_MAIN)
+        gfx_text(4, SCR_H - FONT_H - 2, "Arrows/mouse choose   Enter/click select   F11 fullscreen", C_DIM);
 }
 
 void app_frame(void) {
@@ -168,12 +302,14 @@ void app_frame(void) {
     while ((k = plat_key()) >= 0) {
         if (k == K_F5) { shot = 1; continue; }
         if (input_active()) { input_key(k); continue; }
-        if (k == K_F10 && !set_on) { set_on = 1; set_seed0 = S.seed; set_ngal0 = S.ngal; continue; }
+        if (k == K_F10 && !set_on) { open_settings(); continue; }
         if (set_on) { settings_key(k); continue; }
+        if (menu) { menu_key(k); continue; }
         if (k >= 'A' && k <= 'Z') k += 32;              /* commands ignore shift */
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }
         if (k == 'p') { A.perf = !A.perf; continue; }
         if (A.help && k == K_ESC) { A.help = 0; continue; }
+        if (k == K_ESC && A.view == V_SPACE) { menu = M_PAUSE; menu_sel = 0; continue; }
         switch (A.view) {
         case V_SPACE: space_key(k); break;
         case V_SYSTEM: system_key(k); break;
@@ -186,23 +322,38 @@ void app_frame(void) {
     /* free flight and the map prepare their frame while the last one is still
      * being sent, and wait themselves; the other views draw straight away */
     if (A.view != V_SPACE && A.view != V_MAP) plat_wait();
-    if (set_on || input_active()) A.dt = 0;          /* modal: the world pauses */
+    if (set_on || input_active() || menu) A.dt = 0;   /* modal: the world pauses */
+    if (menu == M_MAIN) {                            /* the title: drift slowly round */
+        float a = dt * 0.03f, c = cosf(a), sn = sinf(a);
+        for (int i = 0; i < 3; i++) {
+            float f = A.cam.fw[i], r = A.cam.rt[i];
+            A.cam.fw[i] = f * c + r * sn; A.cam.rt[i] = r * c - f * sn;
+        }
+        A.cam.speed = 0;
+    }
     dpad_update(A.dt);
     static int over_last;
-    int over_now = set_on || input_active() || toast_on() || A.perf;
+    int over_now = set_on || menu || input_active() || toast_on() || A.perf;
     A.overlay = over_now || over_last;
     over_last = over_now;
-    if (A.view != V_SPACE || set_on || input_active()) plat_mouse_look(0);   /* free the pointer */
+    if (A.view != V_SPACE || set_on || menu || input_active()) plat_mouse_look(0);   /* free the pointer */
     uint32_t tv = plat_us();
     gfx_uimode();
     switch (A.view) {
-    case V_SPACE: space_frame(); break;
+    case V_SPACE: {
+        int hud = S.hud, ch = S.crosshair;
+        if (menu == M_MAIN) S.hud = S.crosshair = 0;
+        space_frame();
+        S.hud = hud; S.crosshair = ch;
+        break;
+    }
     case V_SYSTEM: system_frame(); break;
     case V_BODY: body_frame(); break;
     case V_MAP: map_frame(); break;
     case V_JOURNAL: journal_frame(); break;
     }
-    gfx_uimode();                                    /* overlays are in UI space */
+    gfx_uimode();
+    if (menu) menu_draw();                                    /* overlays are in UI space */
     if (A.view != V_SPACE) prof_acc[PF_VIEW] += plat_us() - tv;
     if (A.perf) {
         /* averaged stage times; "wait" is idle time while the panel receives a frame */

@@ -42,6 +42,9 @@ int  plat_mouse(int *x, int *y);         /* button mask: 1 left, 2 right, 4 midd
 void plat_mouse_delta(int *dx, int *dy); /* motion since the last call */
 int  plat_wheel(void);                   /* wheel steps since the last call, + is away from you */
 void plat_mouse_look(int on);            /* hide and lock the pointer for mouse look */
+void plat_fullscreen(int on);
+int  plat_is_fullscreen(void);
+void plat_exit(void);                    /* close the window and end the program */
 
 uint32_t plat_ms(void);
 int      plat_key(void);                 /* next key press, -1 when none */

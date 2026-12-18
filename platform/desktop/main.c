@@ -50,7 +50,7 @@ static void pump(void) {
     if (headless) return;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) exit(0);
+        if (e.type == SDL_QUIT) app_quit();
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             int w, h;
             SDL_GetRendererOutputSize(ren, &w, &h);
@@ -79,8 +79,9 @@ static void pump(void) {
             }
             if (k == K_F11) {
                 if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-                    int fs = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-                    SDL_SetWindowFullscreen(win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    S.fullscreen = !plat_is_fullscreen();
+                    plat_fullscreen(S.fullscreen);
+                    settings_save();
                 }
                 continue;
             }
@@ -111,6 +112,12 @@ void plat_mouse_look(int on) {
     SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
 }
 void plat_wait_rows(int y) { (void)y; }
+int plat_is_fullscreen(void) { return !headless && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP; }
+void plat_fullscreen(int on) {
+    if (headless || !win || on == plat_is_fullscreen()) return;
+    SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
+void plat_exit(void) { if (!headless) SDL_Quit(); exit(0); }
 
 /* saved files: the "data" folder beside the program (--nodata to go without) */
 #include <sys/stat.h>
@@ -249,6 +256,7 @@ static void run_script(char *s) {
             mbtn |= 1;
             for (int i = 0; i < 10; i++) { mdx += dx / 10; mdy += dy / 10; mx += dx / 10; my += dy / 10; run_ms(33); }
             mbtn &= ~1;
+        } else if (!strcmp(tok, "menu")) { app_main_menu(); run_ms(33);
         } else if (!strncmp(tok, "shot:", 5)) { save_png(tok + 5, last_fb); printf("saved %s\n", tok + 5); }
         else fprintf(stderr, "unknown step %s\n", tok);
     }
@@ -382,5 +390,6 @@ int main(int argc, char **argv) {
     SDL_GetRendererOutputSize(ren, &win_w, &win_h);
     gfx_resize(win_w, win_h);
     app_init(seed);
+    app_main_menu();
     for (;;) app_frame();
 }

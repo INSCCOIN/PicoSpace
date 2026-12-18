@@ -14,7 +14,7 @@
 #include "platform.h"
 #include "rng.h"
 
-settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0, 1 };
+settings_t S = { 1, 70, 0, 100, 1, 0, 1, 1, 1, 48, 0, 1, 100, 0, 0, 0, 1 };
 float focal = 160.0f / 0.70f;
 
 bookmark_t bms[MAX_BM];
@@ -123,6 +123,8 @@ void settings_apply(void) {
     if (S.fov < 40) S.fov = 40;
     if (S.fov > 110) S.fov = 110;
     focal = 160.0f / tanf(S.fov * 0.5f * 3.14159265f / 180.0f);
+    if (ui_force != S.uiscale) { ui_force = S.uiscale; gfx_resize(scr_w, scr_h); }
+    plat_fullscreen(S.fullscreen);
 }
 
 static void set_line(char *l) {
@@ -142,15 +144,21 @@ static void set_line(char *l) {
     else if (!strcmp(l, "galaxies")) S.ngal = v < 48 ? 48 : v > NGAL_MAX ? NGAL_MAX : (int)v;
     else if (!strcmp(l, "pulsarflash")) S.pulsar = v != 0;
     else if (!strcmp(l, "galaxynames")) S.gnames = v != 0;
+    else if (!strcmp(l, "mousesens")) S.msens = v < 10 ? 10 : v > 400 ? 400 : (int)v;
+    else if (!strcmp(l, "invertmouse")) S.minvert = v != 0;
+    else if (!strcmp(l, "uiscale")) S.uiscale = v < 0 ? 0 : v > 4 ? 4 : (int)v;
+    else if (!strcmp(l, "fullscreen")) S.fullscreen = v != 0;
+    else if (!strcmp(l, "crosshair")) S.crosshair = v != 0;
 }
 
 int settings_save(void) {
     void *f = plat_fopen("settings.txt", 1);
     if (!f) return 0;
-    char b[256];
+    char b[512];
     snprintf(b, sizeof b, "seed=%u\nfov=%d\nbrightness=%d\nglow=%d\nhud=%d\nfps=%d\ndeepsky=%d\nanimate=%d\nautoenter=%d\n"
-             "galaxies=%d\npulsarflash=%d\ngalaxynames=%d\n",
-             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter, S.ngal, S.pulsar, S.gnames);
+             "galaxies=%d\npulsarflash=%d\ngalaxynames=%d\nmousesens=%d\ninvertmouse=%d\nuiscale=%d\nfullscreen=%d\ncrosshair=%d\n",
+             (unsigned)S.seed, S.fov, S.bright, S.glow, S.hud, S.fps, S.dso, S.anim, S.autoenter, S.ngal, S.pulsar, S.gnames,
+             S.msens, S.minvert, S.uiscale, S.fullscreen, S.crosshair);
     int ok = write_str(f, b);
     return plat_fclose(f) && ok;
 }
@@ -438,6 +446,42 @@ void bookmark_go(int i) {
     A.cam.speed = 0;
     A.has_target = 0; A.autopilot = 0;
     app_set_view(V_SPACE);
+}
+
+/* ---------------- where you were (Continue) ---------------- */
+void resume_save(void) {
+    void *f = plat_fopen("resume.txt", 1);
+    if (!f) return;
+    char b[512];
+    camera_t *c = &A.cam;
+    snprintf(b, sizeof b, "%u %d %d %d %d %.17g %.17g %.17g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.17g\n",
+             (unsigned)universe_seed, cur_gal, sc_x, sc_y, sc_z, c->px, c->py, c->pz,
+             c->fw[0], c->fw[1], c->fw[2], c->up[0], c->up[1], c->up[2], c->rt[0], c->rt[1], c->rt[2], c->speed);
+    write_str(f, b);
+    plat_fclose(f);
+}
+
+int resume_load(void) {
+    void *f = plat_fopen("resume.txt", 0);
+    if (!f) return 0;
+    char b[512];
+    int n = plat_fread(f, b, sizeof b - 1);
+    plat_fclose(f);
+    if (n <= 0) return 0;
+    b[n] = 0;
+    unsigned us; int g, x, y, z;
+    camera_t c;
+    if (sscanf(b, "%u %d %d %d %d %lf %lf %lf %f %f %f %f %f %f %f %f %f %lf", &us, &g, &x, &y, &z, &c.px, &c.py, &c.pz,
+               &c.fw[0], &c.fw[1], &c.fw[2], &c.up[0], &c.up[1], &c.up[2], &c.rt[0], &c.rt[1], &c.rt[2], &c.speed) != 18)
+        return 0;
+    if (us != universe_seed) universe_init(us, S.ngal);
+    if (x != sc_x || y != sc_y || z != sc_z) { sc_enter(x, y, z); cur_gal = -1; }
+    if (g >= 0 && g < ngal && g != cur_gal) galaxy_enter(g);
+    A.cam = c;
+    A.cam.speed = 0;
+    A.has_target = 0; A.autopilot = 0;
+    app_set_view(V_SPACE);
+    return 1;
 }
 
 /* ---------------- startup ---------------- */
