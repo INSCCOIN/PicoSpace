@@ -309,6 +309,15 @@ int plat_fremove(const char *name) {
     return f_unlink(path) == FR_OK;
 }
 
+int plat_frename(const char *from, const char *to) {
+    if (!plat_fs_ready()) return 0;
+    char a[96], b[96];
+    snprintf(a, sizeof a, "PicoSpace/%s", from);
+    snprintf(b, sizeof b, "PicoSpace/%s", to);
+    f_unlink(b);
+    return f_rename(a, b) == FR_OK;
+}
+
 int main(void) {
     set_cpu();
     lcd_init();

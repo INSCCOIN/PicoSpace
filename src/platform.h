@@ -45,3 +45,4 @@ int   plat_fread(void *f, void *data, int len);
 int   plat_fwrite(void *f, const void *data, int len);
 int   plat_fclose(void *f);
 int   plat_fremove(const char *name);
+int   plat_frename(const char *from, const char *to);   /* replaces `to` */

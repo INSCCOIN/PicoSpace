@@ -83,7 +83,7 @@ The bottom line shows your speed and the time to reach the target (ETA).
 | Left / Right (or TAB) | Bookmarks / Discoveries |
 | Up / Down | Choose |
 | ENTER | Go there |
-| D | Delete a bookmark |
+| D | Delete the selected bookmark or discovery (it can then be discovered again) |
 | ESC / J | Back to free flight |
 
 ## Typing a name

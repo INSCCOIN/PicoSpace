@@ -92,6 +92,11 @@ void *plat_fopen(const char *name, int mode) {
 int plat_fwrite(void *f, const void *d, int n) { return (int)fwrite(d, 1, (size_t)n, f); }
 int plat_fread(void *f, void *d, int n) { return (int)fread(d, 1, (size_t)n, f); }
 int plat_fclose(void *f) { return fclose(f) == 0; }
+int plat_frename(const char *a, const char *b) {
+    if (no_sd) return 0;
+    char p[512], q[512]; sd_path(p, a); sd_path(q, b);
+    return rename(p, q) == 0;
+}
 int plat_fremove(const char *name) { if (no_sd) return 0; char p[512]; sd_path(p, name); return remove(p) == 0; }
 
 void plat_present(const uint16_t *f) {

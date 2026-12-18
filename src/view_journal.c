@@ -27,7 +27,9 @@ void journal_key(int k) {
         else bookmark_go(sel);
         break;
     case 'd': case K_BS:
-        if (!tab && n) { bookmark_del(sel); if (sel >= nbm && sel) sel--; toast("Bookmark deleted"); }
+        if (!n) break;
+        if (tab) { log_del(nlog - 1 - sel); if (sel >= nlog && sel) sel--; }
+        else { bookmark_del(sel); if (sel >= nbm && sel) sel--; toast("Bookmark deleted"); }
         break;
     case K_ESC: case 'j': app_set_view(V_SPACE); break;
     default: break;
@@ -41,7 +43,7 @@ static const char *const HELP[] = {
     "Left/Right  bookmarks / discoveries",
     "Up/Down     choose",
     "ENTER       go there",
-    "D           delete a bookmark",
+    "D           delete the selected entry",
     "ESC / J     back to free flight",
     "In flight: B bookmarks the place,",
     "N names the targeted star; in a system",

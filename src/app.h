@@ -86,6 +86,7 @@ void bookmark_del(int i);
 void bookmark_go(int i);
 void log_visit(const star_t *s, const system_t *sys);  /* first visits go in the log */
 void log_go(int i);
+void log_del(int i);              /* from the journal and log.txt */
 void name_set(const star_t *s, int body, const char *name);
 void screenshot(void);
 void toast(const char *fmt, ...);

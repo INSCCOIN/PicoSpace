@@ -264,6 +264,40 @@ void log_visit(const star_t *s, const system_t *sys) {
     toast(life == LIFE_COMPLEX ? "Discovered: life!" : "New system logged (%d)", nlog_total);
 }
 
+/* Delete a discovery: copy log.txt without its line(s), and rebuild the
+ * visited set from what is kept, so the system can be discovered again. */
+static entry_t del_e;
+static void *del_out;
+static int del_n;
+static void del_line(char *l) {
+    entry_t e;
+    if (!parse_entry(l, &e, 0)) return;
+    if (e.gseed == del_e.gseed && e.sx == del_e.sx && e.sy == del_e.sy && e.sz == del_e.sz && e.idx == del_e.idx) {
+        del_n++;
+        return;
+    }
+    visited_add(vhash(e.gseed, e.sx, e.sy, e.sz, e.idx));
+    if (del_out) { write_str(del_out, l); write_str(del_out, "\n"); }
+}
+
+void log_del(int i) {
+    if (i < 0 || i >= nlog) return;
+    del_e = logs[i];
+    memmove(&logs[i], &logs[i + 1], sizeof logs[0] * (nlog - i - 1));
+    nlog--;
+    nlog_total--;
+    memset(visited, 0, sizeof visited);
+    for (int k = 0; k < nlog; k++) visited_add(vhash(logs[k].gseed, logs[k].sx, logs[k].sy, logs[k].sz, logs[k].idx));
+    del_out = plat_fopen("log.tmp", 1);
+    if (!del_out) { toast("No SD card: removed until power off"); return; }
+    del_n = 0;
+    read_lines("log.txt", del_line);
+    int ok = plat_fclose(del_out);
+    del_out = NULL;
+    if (ok && plat_frename("log.tmp", "log.txt")) toast("Discovery deleted");
+    else toast("Could not update log.txt");
+}
+
 static int find_gal(uint32_t gseed) {
     for (int i = 0; i < ngal; i++) if (gal_seed(i) == gseed) return i;
     return -1;
