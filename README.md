@@ -20,7 +20,7 @@ More screenshots of every view are in **[Demo.md](Demo.md)**.
 
 ## Planets in free flight
 
-Fly up to any star and its planets appear around it on their orbits, with their names, moving in real time (`-` / `=` set the clock from paused to 100 days a second). TAB picks the star and each planet in turn, or click one. ENTER flies to the target: the autopilot stops just outside a star's outermost planet, or a few radii from a planet, then follows it as it orbits. While following, turning (arrows or right-drag) circles the planet, W/S or the wheel move in and out, and ENTER opens the full close-up; ESC from the close-up returns to flight. Planets are drawn as lit, turning globes with their own surfaces, atmospheres and rings. Coming within 0.003 ly of a star logs it as a discovery. "Enter system on arrival" is now off by default.
+Fly up to any star and its planets appear around it on their orbits, with their names, moving in real time (`,` / `.` set the clock from paused to 100 days a second). TAB picks the star and each planet in turn, or click one. F or ENTER flies to the target: the autopilot stops just outside a star's outermost planet, or a few radii from a planet, then follows it as it orbits. While following, turning (arrows or right-drag) circles the planet, W/S or the wheel move in and out, and ENTER opens the full close-up; ESC from the close-up returns to flight. Planets are drawn as lit, turning globes with their own surfaces, atmospheres and rings. Coming within 0.003 ly of a star logs it as a discovery. "Enter system on arrival" is now off by default.
 
 ## Variety
 
@@ -98,17 +98,17 @@ Run `picospace --stats` on the desktop build to print the star and planet statis
 
 ## Controls
 
-Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md).
+Press **H** in any view for help. The full list is in [CONTROLS.md](CONTROLS.md). Every key except W A S D, the mouse, ENTER and ESC can be changed in Settings (F10) > Controls.
 
 | View | Keys |
 |---|---|
-| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · A/D: strafe · Shift +/_: ×10/÷10 · Space: stop · TAB: target nearest stars · ENTER: autopilot to target / enter system · X/Backspace: clear target · ESC: game menu · B: bookmark · N: name star or galaxy · J: journal · G: galaxy map |
-| Star system | ←/→: select star or planet · ↑/↓: zoom · F: fit selection · Q/E: rotate · W/S: tilt · -/+: time slower/faster · Space: pause · ENTER: close-up · N: name · B: bookmark · ESC: leave |
+| Free flight | Arrows: turn · Q/E: roll · W/S: faster/slower · A/D: strafe · PgUp/PgDn: ×10/÷10 · Space: stop · TAB: target nearest stars · F or ENTER: autopilot to target / enter system · X: clear target · ESC: game menu · B: bookmark · N: name star or galaxy · J: journal · M: galaxy map |
+| Star system | ←/→: select star or planet · ↑/↓: zoom · C: fit selection · Q/E: rotate · W/S: tilt · ,/.: time slower/faster · Space: pause · F or ENTER: close-up · N: name · B: bookmark · ESC: leave |
 | Close-up | ↑/↓: previous/next body · ←/→: spin speed · ESC: back |
-| Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · ENTER: jump (on a supercluster: go there) · N: name the galaxy or supercluster · ESC: back |
+| Galaxy map | Arrows: move cursor · Z/X: zoom · Q/E: rotate · W/S: tilt · R: reset view · C: centre on you · F or ENTER: jump (on a supercluster: go there) · N: name the galaxy or supercluster · ESC: back |
 | Mouse | Flight: right-drag looks, wheel sets speed, click targets · Map: drag pans, wheel zooms, right-drag turns, double-click jumps · System: click selects, double-click opens, wheel zooms |
 | Menus | The title menu opens at start: Continue, New journey, Settings, Quit. ESC in flight pauses with Resume, Settings, Journal, Galaxy map, Save and main menu, Save and quit. Arrows or the mouse choose, ENTER or a click selects |
-| Everywhere | F5: screenshot · F10: settings · F11: fullscreen · H: help · P: frame timing |
+| Everywhere | F12: screenshot · F10: settings · F11: fullscreen · H: help · F3: frame timing |
 
 ## Saved files
 
@@ -117,12 +117,13 @@ PicoSpace keeps its files in a `data` folder beside the program, created on firs
 | File | Contents |
 |---|---|
 | `settings.txt` | F10 settings, as `key=value` lines |
+| `controls.txt` | Your keys, as `command=key` lines |
 | `resume.txt` | Where you were, for Continue on the title menu (written on Save and quit) |
 | `bookmarks.txt` | One bookmark a line: `S x y z` (supercluster), universe seed, galaxy, position, name |
 | `names.txt` | Your names for stars, planets, galaxies and superclusters |
 | `places.txt` | Every galaxy (passed within 250 kly) and supercluster you have flown through, for the journal's Places tab |
 | `log.txt` | Every system you have entered, with its star, planets and any life found (lines from outside the home supercluster start with `S x y z`) |
-| `shot_NNN.bmp` | F5 screenshots, at the window's resolution, 24-bit BMP |
+| `shot_NNN.bmp` | F12 screenshots, at the window's resolution, 24-bit BMP |
 
 All are plain text and can be edited. The files use the same format as the PicoCalc edition, so a
 PicoCalc's `PicoSpace` folder can be copied in as `data`.

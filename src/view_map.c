@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 #include "rng.h"
 
@@ -91,9 +92,9 @@ void map_key(int k) {
         }
     }
     switch (k) {
-    case '=': case 'z': A.mzoom *= 1.4f; break;
-    case '-': case 'x': A.mzoom /= 1.4f; break;
-    case '+': A.mzoom *= 5; break;       /* shift: big steps */
+    case 'z': A.mzoom *= 1.4f; break;
+    case 'x': A.mzoom /= 1.4f; break;
+    case '+': A.mzoom *= 5; break;       /* big steps */
     case '_': A.mzoom /= 5; break;
     case 'r': A.myaw = 0; A.mtilt = 0; break;
     case 'c': A.mx = A.cam.px; A.mz = A.cam.pz; break;
@@ -139,23 +140,22 @@ void map_key(int k) {
 
 static const char *const HELP[] = {
     "GALAXY MAP",
-    "Arrows    move the cursor",
-    "Z / X     zoom in / out (hold; also = / -)",
-    "+ / _     zoom x5 (shift)",
-    "Q / E     rotate the map (yaw)",
-    "W / S     tilt the map (see it edge-on)",
-    "R         reset rotation and tilt",
-    "C         centre on your position",
-    "ENTER     jump to the cursor",
-    "N         name the galaxy / supercluster",
-    "ENTER     on a supercluster: go there",
-    "ESC / G   back to free flight",
+    "{left} {right} {up} {down}\tmove the cursor",
+    "{zoom_in} / {zoom_out}\tzoom in / out (hold), or the wheel",
+    "{fast} / {slow}\tzoom x5",
+    "{roll_left} / {roll_right}\trotate the map",
+    "W / S\ttilt the map (see it edge-on)",
+    "{reset_view}\treset rotation and tilt",
+    "{centre}\tcentre on your position",
+    "{go} / Enter\tjump to the cursor",
+    "{name}\tname the galaxy / supercluster",
+    "{map} / Esc\tback to free flight",
     NULL
 };
 
 void map_frame(void) {
-    if (plat_held('z') || plat_held('=')) A.mzoom *= powf(2.5f, A.dt);   /* hold to keep zooming */
-    if (plat_held('x') || plat_held('-')) A.mzoom /= powf(2.5f, A.dt);
+    if (plat_held('z')) A.mzoom *= powf(2.5f, A.dt);   /* hold to keep zooming */
+    if (plat_held('x')) A.mzoom /= powf(2.5f, A.dt);
     if (A.mzoom < ZMIN) A.mzoom = ZMIN;
     if (A.mzoom > ZMAX) A.mzoom = ZMAX;
     {   /* mouse: wheel zooms, left-drag pans, right-drag turns and tilts */
@@ -554,7 +554,7 @@ void map_frame(void) {
         fmt_dist_ly(buf, sizeof buf, hsd);
         gfx_textf(3, SCR_H - 26, C_TEXT, here ? "You are here (%s from its core)" : "%s from you", buf);
         gfx_textf(3, SCR_H - 13, C_DIM, "%s supercluster", sc_morph_name(sc_morph(hsx, hsy, hsz)));
-        gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, here ? "ENTER zoom in   N name" : "ENTER go   N name", C_ACCENT);
+        hud_hint(SCR_H - 13, here ? "{go} zoom in   {name} name" : "{go} go   {name} name", C_ACCENT);
     } else if (other) {
         dx = gal_x(hover) - gal_x(cur_gal) - A.cam.px; dy = gal_y(hover) - gal_y(cur_gal) - A.cam.py;
         dz = gal_z(hover) - gal_z(cur_gal) - A.cam.pz;
@@ -563,7 +563,7 @@ void map_frame(void) {
         fmt_dist_ly(buf, sizeof buf, sqrt(dx * dx + dy * dy + dz * dz));
         gfx_textf(3, SCR_H - 26, C_TEXT, "%s from you", buf);
         gfx_textf(3, SCR_H - 13, C_DIM, "%s galaxy", morph_name(gal_morph(hover)));
-        gfx_text(SCR_W - 3 - FONT_W * 25, SCR_H - 13, "ENTER fly in   H help", C_ACCENT);
+        hud_hint(SCR_H - 13, "{go} fly in   {help} help", C_ACCENT);
     } else {
         dx = A.mx - A.cam.px; dz = A.mz - A.cam.pz; dy = A.cam.py - 20;
         gfx_textf(3, SCR_H - 38, C_TEXT, "%s", galaxy_region(A.mx, 0, A.mz));
@@ -574,7 +574,7 @@ void map_frame(void) {
         float dens = (float)galaxy_density(A.mx, 0, A.mz);
         if (dens > 1e-5f) gfx_textf(3, SCR_H - 13, C_DIM, "%.4f stars/ly3", dens);
         else gfx_text(3, SCR_H - 13, "Empty space", C_DIM);
-        gfx_text(SCR_W - 3 - FONT_W * 20, SCR_H - 13, "ENTER jump   H help", C_DIM);
+        hud_hint(SCR_H - 13, "{go} jump   {help} help", C_DIM);
     }
     if (A.help) hud_help(HELP);
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 
 static const double WARP[] = { 0, 1.0 / 86400, 1.0 / 1440, 1.0 / 24, 1, 7, 30, 365.25, 3652.5 };
@@ -79,7 +80,7 @@ void system_key(int k) {
     case ' ':
         if (A.warp) { saved_warp = A.warp; A.warp = 0; } else A.warp = saved_warp;
         break;
-    case 'f': focus_selected(); break;
+    case 'c': focus_selected(); break;
     case K_ENTER: app_set_view(V_BODY); break;
     case K_CLICK: {                                  /* click a body to select it, twice to view it */
         int x, y, best = -1;
@@ -177,21 +178,23 @@ static void draw_panel(void) {
         else gfx_textf(3, y + 24, C_DIM, "%.2f Mearth  %.0f K  ESI %.2f", p->mass, p->tsurf, planet_esi(p));
         if (p->life) gfx_text(SCR_W - 3 - FONT_W * 10, y + 24, "Biosphere", C_GOOD);
     }
-    gfx_text(3, SCR_H - 13, "<> select  ENTER view  ESC leave", C_DIM);
-    gfx_text(SCR_W - 3 - FONT_W * 6, SCR_H - 13, "H help", C_DIM);
+    gfx_text(3, SCR_H - 13, key_text("{left}/{right} select  {go} view  Esc leave"), C_DIM);
+    hud_hint(SCR_H - 13, "{help} help", C_DIM);
 }
 
 static const char *const HELP[] = {
     "STAR SYSTEM",
-    "Left/Right  select star or planet",
-    "Up/Down     zoom        F  fit selected",
-    "Q/E         rotate      W/S  tilt",
-    "- / +       time slower / faster",
-    "Space       pause time",
-    "ENTER       close-up of selection",
-    "ESC         back to free flight",
-    "N           name the selection",
-    "B bookmark  J journal  G galaxy map",
+    "{left} / {right}\tselect star or planet",
+    "{up} / {down}\tzoom",
+    "{centre}\tfit the selection",
+    "{roll_left} / {roll_right}\trotate",
+    "W / S\ttilt",
+    "{time_slow} / {time_fast}\ttime slower / faster",
+    "{stop}\tpause time",
+    "{go} / Enter\tclose-up of selection",
+    "{name} / {bookmark}\tname it / bookmark",
+    "{journal} / {map}\tjournal / galaxy map",
+    "Esc\tback to free flight",
     NULL
 };
 

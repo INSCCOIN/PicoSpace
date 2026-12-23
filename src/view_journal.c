@@ -4,6 +4,7 @@
 #include <string.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 
 static int tab, sel, top;
@@ -61,14 +62,13 @@ void journal_key(int k) {
 
 static const char *const HELP[] = {
     "JOURNAL",
-    "Left/Right  bookmarks / discoveries / places",
-    "Up/Down     choose",
-    "ENTER       go there",
-    "D           delete the selected entry",
-    "ESC / J     back to free flight",
-    "In flight: B bookmarks the place,",
-    "N names the targeted star; in a system",
-    "N names the selected star or planet.",
+    "Left / Right\tbookmarks / discoveries / places",
+    "Up / Down\tchoose",
+    "Enter\tgo there",
+    "{delete} / D\tdelete the selected entry",
+    "{journal} / Esc\tback to free flight",
+    "In flight, {bookmark} bookmarks the place and",
+    "{name} names the targeted star.",
     NULL
 };
 
@@ -88,7 +88,7 @@ void journal_frame(void) {
 
     int n = count();
     if (!n) {
-        gfx_text(12, 40, tab == 2 ? "No places yet: fly past a galaxy." : tab ? "No discoveries yet: visit a star system." : "No bookmarks yet: press B in flight.",
+        gfx_text(12, 40, tab == 2 ? "No places yet: fly past a galaxy." : tab ? "No discoveries yet: visit a star system." : key_text("No bookmarks yet: press {bookmark} in flight."),
                  C_DIM);
         if (!plat_fs_ready()) gfx_text(12, 56, "The data folder cannot be written: nothing will be kept.", C_WARN);
     }
@@ -122,6 +122,6 @@ void journal_frame(void) {
         for (int k = 0; k < nplaces; k++) ng += places[k].gal >= 0;
         gfx_textf(3, SCR_H - 13, C_DIM, "%d galaxies, %d superclusters passed", ng, nplaces - ng);
     } else gfx_textf(3, SCR_H - 13, C_DIM, tab ? "%d systems discovered" : "%d bookmarks", tab ? nlog_total : nbm);
-    gfx_text(SCR_W - 3 - FONT_W * 22, SCR_H - 13, "ENTER go  ESC back  H", C_DIM);
+    hud_hint(SCR_H - 13, "Enter go  Esc back  {help} help", C_DIM);
     if (A.help) hud_help(HELP);
 }

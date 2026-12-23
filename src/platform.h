@@ -33,6 +33,30 @@ extern int scr_w, scr_h, ui_s, gfx_ui;
 #define K_F1     0x81
 #define K_F5     0x85
 #define K_F10    0x90
+#define K_F2     0x82
+#define K_F3     0x83
+#define K_F4     0x84
+#define K_F6     0x86
+#define K_F7     0x87
+#define K_F8     0x88
+#define K_F9     0x89
+#define K_F12    0x92
+#define K_INS    0xD1
+#define K_HOME   0xD2
+#define K_END    0xD3
+#define K_DEL    0xD4
+#define K_PGUP   0xD5
+#define K_PGDN   0xD6
+#define K_SHIFT  0xD7
+#define K_CTRL   0xD8
+#define K_ALT    0xD9
+#define K_CAPS   0xDA
+#define K_KP0    0xE0      /* the number pad: 0xE0..0xE9 */
+#define K_KPPLUS 0xEA
+#define K_KPMINUS 0xEB
+#define K_KPMUL  0xEC
+#define K_KPDIV  0xED
+#define K_KPDOT  0xEE
 #define K_F11    0x91      /* fullscreen (handled by the host) */
 #define K_CLICK  0xC0      /* left mouse button pressed */
 #define K_RCLICK 0xC1      /* right mouse button pressed */

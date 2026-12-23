@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 #include "rng.h"
 
@@ -529,10 +530,10 @@ static void sheet_planet(int y) {
 
 static const char *const HELP[] = {
     "CLOSE-UP",
-    "Up/Down     previous / next body",
-    "Left/Right  spin slower / faster",
-    "ESC         back to the system",
-    "G           galaxy map",
+    "{up} / {down}\tprevious / next body",
+    "{left} / {right}\tspin slower / faster",
+    "{map}\tgalaxy map",
+    "Esc\tback",
     NULL
 };
 

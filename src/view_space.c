@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 #include "prof.h"
 #include "rng.h"
@@ -568,13 +569,13 @@ void space_key(int k) {
         }
         break;
     }
-    case K_BS: case 'x': A.has_target = 0; A.autopilot = 0; follow = 0; break;
+    case 'x': A.has_target = 0; A.autopilot = 0; follow = 0; break;
     case '-': if (trate > 0) trate--; toast("Time: %s", TRATE_N[trate]); break;
     case '=': if (trate < 4) trate++; toast("Time: %s", TRATE_N[trate]); break;
     case ' ': A.cam.speed = 0; A.autopilot = 0; break;
     case 'w': speed_mul(2); break;                /* holding it keeps accelerating */
     case 's': speed_mul(0.5); break;
-    case '+': speed_mul(10); break;               /* shift: coarse steps */
+    case '+': speed_mul(10); break;               /* coarse steps */
     case '_': speed_mul(0.1); break;
     case 'b': {
         char def[24];
@@ -1396,8 +1397,7 @@ static void draw_hud(void) {
         if (A.tkind == T_PLANET) {
             planet_t *p = &lsys.p[A.tplan];
             gfx_textf(3, SCR_H - 26, C_DIM, "%s, %.2g Earth masses, %.0f K", planet_type_name(p), p->mass, p->tsurf);
-            static const char *const FT = "FOLLOWING  ENTER close-up  X off";
-            if (follow) gfx_text(SCR_W - 3 - FONT_W * (int)strlen(FT), SCR_H - 26, FT, C_GOOD);
+            if (follow) hud_hint(SCR_H - 26, "FOLLOWING  {go} close-up  {clear} off", C_GOOD);
         } else if (A.tkind == T_STAR) {
             star_t *s = &A.target;
             gfx_textf(3 + FONT_W * 19, SCR_H - 38, C_TEXT, "%s%s", s->spec, s->binary ? " +comp." : "");
@@ -1435,36 +1435,36 @@ static void draw_hud(void) {
         }
         fmt_dist_ly(buf, sizeof buf, dist);
         gfx_textf(SCR_W - 3 - FONT_W * (int)strlen(buf), SCR_H - 38, C_DIM, "%s", buf);
-        gfx_text(3, SCR_H - 26, under_kind == U_PLANET ? "ENTER: fly to planet   TAB: next" : ustar ? "ENTER: fly to star   TAB: nearest" : "ENTER: fly there", C_DIM);
+        gfx_text(3, SCR_H - 26, key_text(under_kind == U_PLANET ? "{go}: fly to planet   {target}: next" : ustar ? "{go}: fly to star   {target}: nearest" : "{go}: fly there"), C_DIM);
     } else {
         gfx_text(3, SCR_H - 38, "Nothing in sight", C_DIM);
-        gfx_text(3, SCR_H - 26, "TAB: target nearest star", C_DIM);
+        gfx_text(3, SCR_H - 26, key_text("{target}: target nearest star"), C_DIM);
     }
     fmt_speed(buf, sizeof buf, A.cam.speed);
     int x = 3 + gfx_textf(3, SCR_H - 13, C_TEXT, "Speed %s", buf);
     if (A.has_target && eta(nm, sizeof nm)) gfx_textf(x + 8, SCR_H - 13, C_DIM, "ETA %s", nm);
     if (S.fps) gfx_textf(SCR_W - 3 - FONT_W * 8, SCR_H - 13, C_DIM, "%4.1f fps", A.fps);
-    else gfx_text(SCR_W - 3 - FONT_W * 6, SCR_H - 13, "H help", C_DIM);
+    else hud_hint(SCR_H - 13, "{help} help", C_DIM);
 }
 
 static const char *const HELP[] = {
     "FREE FLIGHT",
-    "Arrows    turn          Q/E  roll",
-    "W / S     faster / slower (hold)",
-    "A / D     strafe left / right",
-    "+ / _     x10 / /10 (shift)",
-    "Space     stop",
-    "TAB       nearest stars; in a system,",
-    "          its star and planets",
-    "- / =     slower / faster time",
-    "ENTER     fly to target; at a planet:",
-    "          close-up (it is followed:",
-    "          turn to orbit, W/S in/out)",
-    "X / Bksp  clear target",
-    "ESC       game menu",
-    "B         bookmark   N  name star",
-    "J         journal    G  galaxy map",
-    "F5 screenshot  F10 settings",
+    "W / S\tfaster / slower (hold)",
+    "A / D\tstrafe left / right",
+    "Right mouse\tlook around; wheel: speed",
+    "{left} {right} {up} {down}\tturn",
+    "{roll_left} / {roll_right}\troll",
+    "{fast} / {slow}\tspeed x10 / /10",
+    "{stop}\tstop",
+    "{target}\tnext star, or planet when near one",
+    "{go} / Enter\tfly there; at a planet: close-up",
+    "{clear}\tclear target, stop following",
+    "{time_slow} / {time_fast}\tslower / faster time",
+    "{map} / {journal}\tgalaxy map / journal",
+    "{bookmark} / {name}\tbookmark / name",
+    "{screenshot}\tscreenshot",
+    "Esc / F10\tgame menu / settings",
+    "Change keys in Settings > Controls",
     NULL
 };
 

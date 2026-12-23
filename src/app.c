@@ -3,6 +3,7 @@
 #include <string.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 #include "prof.h"
 
@@ -23,6 +24,7 @@ int  settings_save(void);
 /* seed 0: the universe seed from settings.txt */
 void app_init(uint32_t seed) {
     memset(&A, 0, sizeof A);
+    keys_reset();
     store_load();
     if (seed) S.seed = seed;
     settings_apply();
@@ -71,7 +73,7 @@ float dpad(int key) {
 static int set_on, set_sel, set_x, set_y, set_w;
 static uint32_t set_seed0;
 static int set_ngal0;
-#define NSET 17
+#define NSET 18
 static const int GAL_STEPS[] = { 48, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 };
 #define NSTEPS 13
 
@@ -113,6 +115,7 @@ static void settings_key(int k) {
         case 14: S.uiscale = (S.uiscale + d + 5) % 5; break;
         case 15: S.fullscreen = !S.fullscreen; break;
         case 16: S.crosshair = !S.crosshair; break;
+        case 17: keys_open(); return;
         }
     settings_apply();
     if (k == K_ESC || k == K_F10) {
@@ -152,12 +155,13 @@ static void settings_draw(void) {
     if (S.uiscale) snprintf(v[14], 16, "%dx", S.uiscale); else snprintf(v[14], 16, "auto (%dx)", ui_s);
     snprintf(v[15], 16, "%s", ON[S.fullscreen]);
     snprintf(v[16], 16, "%s", ON[S.crosshair]);
+    snprintf(v[17], 16, "change keys >");
     static const char *const L[NSET] = { "Universe seed", "Field of view", "Star brightness", "Milky Way glow",
                                          "HUD", "Frame rate", "Deep-sky objects", "Variable stars blink",
                                          "Enter system on arrival", "Galaxies in universe",
                                          "Pulsar flashes", "Galaxy names on map",
                                          "Mouse sensitivity", "Invert mouse Y", "Interface scale",
-                                         "Fullscreen (F11)", "Crosshair" };
+                                         "Fullscreen (F11)", "Crosshair", "Controls" };
     int w = 270, h = 40 + NSET * 14 + 16, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2;
     if (y < 0) y = 0;
     set_x = x; set_y = y + 26; set_w = w;
@@ -300,12 +304,14 @@ void app_frame(void) {
     uint32_t tk = plat_us();
     int shot = 0;
     while ((k = plat_key()) >= 0) {
-        if (k == K_F5) { shot = 1; continue; }
+        if (key_is_shot(k) && !keys_on && (k > 127 || !input_active())) { shot = 1; continue; }
         if (input_active()) { input_key(k); continue; }
         if (k == K_F10 && !set_on) { open_settings(); continue; }
+        if (keys_on) { keys_key(k); continue; }
         if (set_on) { settings_key(k); continue; }
         if (menu) { menu_key(k); continue; }
-        if (k >= 'A' && k <= 'Z') k += 32;              /* commands ignore shift */
+        k = key_code(k);                                /* the command bound to this key here */
+        if (k < 0) continue;
         if (k == K_F1 || k == 'h') { A.help = !A.help; continue; }
         if (k == 'p') { A.perf = !A.perf; continue; }
         if (A.help && k == K_ESC) { A.help = 0; continue; }
@@ -331,6 +337,7 @@ void app_frame(void) {
         }
         A.cam.speed = 0;
     }
+    if (keys_on) keys_wheel();
     dpad_update(A.dt);
     static int over_last;
     int over_now = set_on || menu || input_active() || toast_on() || A.perf;
@@ -376,7 +383,8 @@ void app_frame(void) {
         gfx_textf(SCR_W - 115, 30 + 12 * PF__N, C_DIM, "%dx%d", scr_w, scr_h);
     }
     (void)t0;
-    if (set_on) settings_draw();
+    if (keys_on) keys_draw();
+    else if (set_on) settings_draw();
     input_draw();
     if (shot) { plat_wait(); screenshot(); }       /* before the toast, so it isn't in the picture */
     toast_draw();
@@ -384,17 +392,38 @@ void app_frame(void) {
     plat_present(fb);
 }
 
+/* Each line is "keys<TAB>what they do"; {id} stands for the key bound to a
+ * command. The second column lines up after the longest first one. */
 void hud_help(const char *const *lines) {
-    int n = 0, w = 0;
-    while (lines[n]) { int l = (int)strlen(lines[n]); if (l > w) w = l; n++; }
+    int n = 0, col = 0, w = 0;
+    for (; lines[n]; n++) {
+        const char *s = key_text(lines[n]), *t = strchr(s, '\t');
+        if (t && (int)(t - s) + 2 > col) col = (int)(t - s) + 2;
+    }
+    for (int i = 0; i < n; i++) {
+        const char *s = key_text(lines[i]), *t = strchr(s, '\t');
+        int l = t ? col + (int)strlen(t + 1) : (int)strlen(s);
+        if (l > w) w = l;
+    }
     int bw = w * FONT_W + 16, bh = n * FONT_H + 14;
     int x = (SCR_W - bw) / 2, y = (SCR_H - bh) / 2;
     gfx_shade(x, y, bw, bh);
     gfx_shade(x, y, bw, bh);
     gfx_line(x, y, x + bw - 1, y, C_ACCENT);
     gfx_line(x, y + bh - 1, x + bw - 1, y + bh - 1, C_ACCENT);
-    for (int i = 0; i < n; i++)
-        gfx_text(x + 8, y + 7 + i * FONT_H, lines[i], i == 0 ? C_ACCENT : C_TEXT);
+    for (int i = 0; i < n; i++) {
+        char b[128];
+        snprintf(b, sizeof b, "%s", key_text(lines[i]));
+        char *t = strchr(b, '\t');
+        if (t) { *t = 0; gfx_text(x + 8 + col * FONT_W, y + 7 + i * FONT_H, t + 1, C_TEXT); }
+        gfx_text(x + 8, y + 7 + i * FONT_H, b, i == 0 ? C_ACCENT : C_TEXT);
+    }
+}
+
+/* a hint ending at the right edge */
+void hud_hint(int y, const char *s, uint16_t c) {
+    s = key_text(s);
+    gfx_text(SCR_W - 3 - FONT_W * (int)strlen(s), y, s, c);
 }
 
 void fmt_dist_ly(char *buf, int len, double ly) {

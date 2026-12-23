@@ -1,9 +1,10 @@
 /* Everything saved to disk, in the data folder beside the program:
  *   settings.txt   key=value lines
+ *   controls.txt   "command=key" lines (see keys.c)
  *   bookmarks.txt  "useed gal x y z name"
  *   names.txt      "gseed sx sy sz idx body name"  (your names for stars and planets)
  *   log.txt        "gseed sx sy sz idx name | details"  (the discovery log)
- *   shot_NNN.bmp   screenshots (F5) */
+ *   shot_NNN.bmp   screenshots */
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include "app.h"
 #include "gfx.h"
+#include "keys.h"
 #include "platform.h"
 #include "rng.h"
 
@@ -568,6 +570,8 @@ void store_load(void) {
     if (!plat_fs_ready()) return;
     read_lines("settings.txt", set_line);
     settings_apply();
+    read_lines("controls.txt", keys_load_line);
+    keys_loaded();
     read_lines("names.txt", name_line);
     read_lines("bookmarks.txt", bm_line);
     read_lines("log.txt", log_line);

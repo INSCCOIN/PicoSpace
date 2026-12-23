@@ -11,6 +11,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "../../src/app.h"
+#include "../../src/keys.h"
 #include "../../src/platform.h"
 #include "../../src/gfx.h"
 #include "icon.h"
@@ -41,9 +42,33 @@ static int map_sdl(SDL_Keycode s) {
     case SDLK_F5: return K_F5;
     case SDLK_F10: return K_F10;
     case SDLK_F11: return K_F11;
-    case SDLK_KP_PLUS: return '+';
-    case SDLK_KP_MINUS: return '-';
-    default: return (s > 0 && s < 128) ? (int)s : -1;
+    case SDLK_F2: return K_F2;
+    case SDLK_F3: return K_F3;
+    case SDLK_F4: return K_F4;
+    case SDLK_F6: return K_F6;
+    case SDLK_F7: return K_F7;
+    case SDLK_F8: return K_F8;
+    case SDLK_F9: return K_F9;
+    case SDLK_F12: return K_F12;
+    case SDLK_INSERT: return K_INS;
+    case SDLK_DELETE: return K_DEL;
+    case SDLK_HOME: return K_HOME;
+    case SDLK_END: return K_END;
+    case SDLK_PAGEUP: return K_PGUP;
+    case SDLK_PAGEDOWN: return K_PGDN;
+    case SDLK_LSHIFT: case SDLK_RSHIFT: return K_SHIFT;
+    case SDLK_LCTRL: case SDLK_RCTRL: return K_CTRL;
+    case SDLK_LALT: case SDLK_RALT: return K_ALT;
+    case SDLK_CAPSLOCK: return K_CAPS;
+    case SDLK_KP_0: return K_KP0;
+    case SDLK_KP_PLUS: return K_KPPLUS;
+    case SDLK_KP_MINUS: return K_KPMINUS;
+    case SDLK_KP_MULTIPLY: return K_KPMUL;
+    case SDLK_KP_DIVIDE: return K_KPDIV;
+    case SDLK_KP_PERIOD: return K_KPDOT;
+    default:
+        if (s >= SDLK_KP_1 && s <= SDLK_KP_9) return K_KP0 + 1 + (int)(s - SDLK_KP_1);
+        return (s > 0 && s < 128) ? (int)s : -1;
     }
 }
 
@@ -87,7 +112,8 @@ static void pump(void) {
                 continue;
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) push_key(k);
-            else if (e.type == SDL_KEYDOWN && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)) push_key(k);
+            else if (e.type == SDL_KEYDOWN && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT) &&
+                     (app_modal() || key_code(k) == k)) push_key(k);      /* arrows repeat, unless given another job */
         }
     }
 }
@@ -99,7 +125,8 @@ int plat_key(void) {
     int k = keyq[kh]; kh = (kh + 1) & 63;
     return k;
 }
-int plat_held(int key) { return held[key & 255]; }
+/* key is a command code: look at the key bound to it */
+int plat_held(int key) { int k = key_raw(key); return k > 0 && held[k & 255]; }
 int plat_battery(void) { return -1; }
 uint32_t plat_us(void) { return headless ? vclock * 1000u : (uint32_t)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()); }
 void plat_wait(void) {}
@@ -224,6 +251,7 @@ static int keyname(const char *s) {
     static const struct { const char *n; int k; } t[] = {
         {"up", K_UP}, {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"enter", K_ENTER},
         {"esc", K_ESC}, {"tab", K_TAB}, {"space", ' '}, {"f1", K_F1}, {"f5", K_F5}, {"f10", K_F10}, {"bs", K_BS},
+        {"pgup", K_PGUP}, {"pgdn", K_PGDN}, {"del", K_DEL}, {"home", K_HOME}, {"shift", K_SHIFT}, {"f3", K_F3}, {"f12", K_F12},
         {"click", K_CLICK}, {"rclick", K_RCLICK}
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (!strcmp(s, t[i].n)) return t[i].k;

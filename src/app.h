@@ -154,4 +154,5 @@ void journal_key(int k);
 void journal_frame(void);
 
 void hud_help(const char *const *lines);
+void hud_hint(int y, const char *s, uint16_t c);   /* right-aligned; {id} is a bound key */
 void fmt_dist_ly(char *buf, int len, double ly);
